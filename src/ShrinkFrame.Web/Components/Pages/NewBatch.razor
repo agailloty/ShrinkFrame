@@ -8,6 +8,7 @@
 @inject IResultDelivery Results
 @inject IImmichPublicationService Publications
 @inject IImmichConnectionManager Connections
+@inject IImmichVideoBrowser ImmichBrowser
 @inject IJobProgressHub ProgressHub
 @inject TimeProvider Time
 
@@ -298,7 +299,23 @@
     private void PerVideoChanged(JobId id, string? value) { if (string.IsNullOrEmpty(value)) perVideo.Remove(id); else perVideo[id] = new(value); }
     private string SelectedPreset(JobId id) => perVideo.TryGetValue(id, out var value) ? value.Value : "";
     private async Task SaveAndShowSummaryAsync() => await RunAsync(async () => { var options = new CompressionOptions(crf, speed, resolution, audio, suffix, videoCodec); batch = await Wizard.SaveSettingsAsync(batch!.Id, new(batchName, globalPreset, options, perVideo)); showSummary = true; activeStep = 4; });
-    private async Task ConfirmAsync() => await RunAsync(async () => { batch = await Wizard.ConfirmAsync(batch!.Id, forceCapacity); showSummary = true; activeStep = 5; await RefreshRuntimeAsync(); });
+    private async Task ConfirmAsync() => await RunAsync(async () =>
+    {
+        batch = await Wizard.ConfirmAsync(batch!.Id, forceCapacity);
+        if (batch.SourceKind == SourceKind.Immich && batch.ConnectionId is ConnectionId connectionId)
+        {
+            await ImmichBrowser.ClearSelectionAsync(connectionId);
+            immichSelection = [];
+        }
+        else
+        {
+            module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./browser-uploads.js");
+            await module.InvokeVoidAsync("completeBatch");
+        }
+        showSummary = true;
+        activeStep = 5;
+        await RefreshRuntimeAsync();
+    });
     private async Task RefreshRuntimeAsync() { if (batch is null) return; foreach (var job in batch.Jobs) { var value = await WorkerStore.GetRuntimeAsync(job.Id); if (value is not null) runtimes[job.Id] = value; var publication = await Publications.GetAsync(job.Id); if (publication is not null) publicationResults[job.Id] = publication; } batchProgress = await WorkerStore.GetBatchProgressAsync(batch.Id); lastUpdated = Time.GetUtcNow(); }
     private async Task RefreshResultsAsync() => await RunAsync(async () => { refreshing = true; try { batch = await Wizard.GetAsync(batch!.Id); await RefreshRuntimeAsync(); } finally { refreshing = false; } });
     private async Task RecompressAsync(BatchJobView job) => await RunAsync(async () => { await Results.RecompressAsync(job.Id, new(job.PresetId, job.EffectiveOptions)); batch = await Wizard.GetAsync(batch!.Id); await RefreshRuntimeAsync(); });

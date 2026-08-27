@@ -90,10 +90,24 @@ function uploadOne(batchId, id, file) {
 
 export function remove(id) { selected.delete(id); }
 
+export function completeBatch() {
+    sessionStorage.removeItem('shrinkframe.browserBatchId');
+    selected.clear();
+}
+
 export async function restore() {
     const batchId = sessionStorage.getItem('shrinkframe.browserBatchId');
     if (!batchId) return;
     const response = await fetch(`/api/browser-batches/${batchId}`, { credentials: 'same-origin' });
-    if (response.ok) { await dotnet.invokeMethodAsync('BatchReady', batchId); await dotnet.invokeMethodAsync('ServerState', await response.json()); }
+    if (response.ok) {
+        const state = await response.json();
+        if (state.status !== 'Draft') {
+            sessionStorage.removeItem('shrinkframe.browserBatchId');
+            selected.clear();
+            return;
+        }
+        await dotnet.invokeMethodAsync('BatchReady', batchId);
+        await dotnet.invokeMethodAsync('ServerState', state);
+    }
     else if (response.status === 404) sessionStorage.removeItem('shrinkframe.browserBatchId');
 }

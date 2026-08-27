@@ -46,6 +46,7 @@ public static class BrowserUploadEndpoints
             {
                 batchId,
                 batch.Name,
+                status = batch.Status.ToString(),
                 files = items.Select(x => new
                 {
                     jobId = x.Value.Id.Value,

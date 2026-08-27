@@ -836,3 +836,9 @@ Verification performed:
 - Batch history, dashboard, and details now report total video encoding time as the sum of each job's persisted FFmpeg elapsed time; batch details and the live processing table also expose the per-video value.
 - Active batch links reopen the processing step through a server-resolved batch identifier, restoring durable progress instead of relying on the browser's last wizard state.
 - No schema change was required because structured job progress already persists elapsed encoding time.
+
+## 2026-08-27 — Reset consumed video selections
+
+- A successfully confirmed Immich batch now clears its persisted cross-page asset selection after the jobs have captured that selection.
+- A successfully confirmed browser-upload batch clears its tab-scoped draft identifier and local file handles. Restoration also rejects an older identifier when its batch is no longer a draft.
+- Refreshing or reconnecting while preparing a draft still restores its selection; deliberately starting the next batch begins empty.
