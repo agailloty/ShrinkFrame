@@ -831,3 +831,8 @@ Verification performed:
 
 - `dotnet build ShrinkFrame.sln --configuration Release --no-restore` — completed with zero warnings and zero errors.
 - `dotnet test ShrinkFrame.sln --configuration Release --no-build --no-restore` — passed 213 tests (167 Domain and 46 Infrastructure) with zero failures or skips.
+## 2026-08-27 — Durable batch processing durations and active-batch navigation
+
+- Batch history, dashboard, and details now report total video encoding time as the sum of each job's persisted FFmpeg elapsed time; batch details and the live processing table also expose the per-video value.
+- Active batch links reopen the processing step through a server-resolved batch identifier, restoring durable progress instead of relying on the browser's last wizard state.
+- No schema change was required because structured job progress already persists elapsed encoding time.

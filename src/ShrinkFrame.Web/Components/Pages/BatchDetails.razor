@@ -17,7 +17,7 @@ else
 {
     <nav aria-label="Breadcrumb"><a href="batches">Batches</a> / @view.Batch.Name</nav>
     <h1>@view.Batch.Name</h1>
-    <p><strong>Status:</strong> @view.Batch.Status · <strong>Source:</strong> @view.Batch.Source · <strong>Created:</strong> @view.Batch.CreatedAt.LocalDateTime.ToString("g") · <strong>Publication:</strong> @view.Batch.Publication</p>
+    <p><strong>Status:</strong> @view.Batch.Status · <strong>Source:</strong> @view.Batch.Source · <strong>Created:</strong> @view.Batch.CreatedAt.LocalDateTime.ToString("g") · <strong>Processing time:</strong> @Duration(view.Batch.ProcessingDuration) · <strong>Publication:</strong> @view.Batch.Publication</p>
 
     @if (PublishableJobs.Count > 0)
     {
@@ -46,7 +46,7 @@ else
         <article class="card mb-3">
             <div class="card-header d-flex justify-content-between"><span><strong>@job.FileName</strong></span><span>@job.State · @PublicationLabel(outcome?.State ?? job.Publication)</span></div>
             <div class="card-body">
-                <p>Preset: @job.Preset.Value · Source: @Bytes(job.SourceBytes) · Output: @Bytes(job.OutputBytes) @if (Savings(job.SourceBytes, job.OutputBytes) is { } savings) { <span class="text-success">· @savings</span> }</p>
+                <p>Preset: @job.Preset.Value · Processing time: @Duration(job.ProcessingDuration) · Source: @Bytes(job.SourceBytes) · Output: @Bytes(job.OutputBytes) @if (Savings(job.SourceBytes, job.OutputBytes) is { } savings) { <span class="text-success">· @savings</span> }</p>
 
                 @if (publishingJobs.Contains(job.Id))
                 {
@@ -112,5 +112,6 @@ else
     private static string PublicationLabel(PublicationState state) => state switch { PublicationState.NotRequested => "Not published", PublicationState.Publishing => "Publishing", PublicationState.Published => "Published", PublicationState.PartiallyPublished => "Partially published", PublicationState.Failed => "Failed", _ => state.ToString() };
     private static string PublicationError(string code) => code switch { "publication.upload.ambiguous" => "The upload result is uncertain. Retry safely checks Immich before uploading again.", "publication.album.sync_failed" => "The video was uploaded, but album synchronization is incomplete. Retry to finish it.", "publication.force.required" => "Explicitly confirm this result because it did not reduce the file size.", _ => code };
     private static string? Savings(long? source, long? output) { if (source is not > 0 || output is null) return null; var value = 100m * (source.Value - output.Value) / source.Value; return value >= 0 ? $"{value:N1}% saved" : $"{-value:N1}% larger"; }
+    private static string Duration(TimeSpan value) => value <= TimeSpan.Zero ? "Not started" : value.TotalHours >= 1 ? $"{(int)value.TotalHours}h {value.Minutes:D2}m {value.Seconds:D2}s" : $"{value.Minutes}m {value.Seconds:D2}s";
     private static string Bytes(long? value) => value switch { null => "Unknown", < 1024 => $"{value:N0} B", < 1024L * 1024 => $"{value / 1024d:N1} KB", < 1024L * 1024 * 1024 => $"{value / 1024d / 1024d:N1} MB", _ => $"{value / 1024d / 1024d / 1024d:N2} GB" };
 }

@@ -41,6 +41,7 @@ public sealed class OperationsService(
         await using var db = await contexts.CreateDbContextAsync(token);
         var entity = await db.Batches.AsNoTracking().Include(x => x.Jobs).ThenInclude(x => x.Findings)
             .Include(x => x.Jobs).ThenInclude(x => x.Logs)
+            .Include(x => x.Jobs).ThenInclude(x => x.Progress)
             .SingleOrDefaultAsync(x => x.Id == id.Value, token);
         if (entity is null) return null;
         var history = ToHistory(entity, new Dictionary<string, long>());
@@ -63,7 +64,7 @@ public sealed class OperationsService(
                     .Select(x => new JobLogEntry(x.At, x.Level, x.Code, x.Message)).ToArray(),
                 artifacts, CanRetry(job.State), CanDelete(job.State, job.PublicationState)
                     && !IsReferencedByAnotherJob(job, allReferences.Select(x => (x.Id, x.SourceArtifactKey, x.OutputArtifactKey))),
-                job.NotBeneficialPublicationOverride, job.PublishedAssetId);
+                job.NotBeneficialPublicationOverride, job.PublishedAssetId, ProcessingDuration(job));
         }).ToArray();
         return new(history with { OutputBytes = jobs.Sum(x => x.OutputBytes ?? 0) },
             entity.ConnectionId is Guid connectionId ? ConnectionId.From(connectionId) : null, jobs);
@@ -135,7 +136,7 @@ public sealed class OperationsService(
     private async Task<IReadOnlyList<BatchHistoryItem>> SearchCoreAsync(
         ShrinkFrameDbContext db, BatchHistoryFilter filter, CancellationToken token)
     {
-        var query = db.Batches.AsNoTracking().Include(x => x.Jobs).AsQueryable();
+        var query = db.Batches.AsNoTracking().Include(x => x.Jobs).ThenInclude(x => x.Progress).AsQueryable();
         if (!string.IsNullOrWhiteSpace(filter.Search))
         {
             var search = filter.Search.Trim();
@@ -163,8 +164,12 @@ public sealed class OperationsService(
             : batch.Jobs.Select(x => Enum.Parse<PublicationState>(x.PublicationState)).Max();
         return new(new(batch.Id), batch.Name, Enum.Parse<SourceKind>(batch.SourceKind),
             Enum.Parse<BatchStatus>(batch.Status), batch.CreatedAt, batch.UpdatedAt, batch.Jobs.Count,
-            source, output, reduction, presets.Length == 1 ? presets[0] : presets.Length == 0 ? "—" : "Mixed", publication);
+            source, output, reduction, presets.Length == 1 ? presets[0] : presets.Length == 0 ? "—" : "Mixed", publication,
+            TimeSpan.FromTicks(batch.Jobs.Sum(x => ProcessingDuration(x).Ticks)));
     }
+
+    private static TimeSpan ProcessingDuration(JobEntity job)
+        => TimeSpan.FromTicks(Math.Max(0, job.Progress?.ElapsedTicks ?? 0));
 
     private static OwnedArtifact[] KnownArtifacts(JobEntity job)
     {

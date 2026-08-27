@@ -10,13 +10,14 @@ public sealed record BatchHistoryFilter(string? Search = null, BatchStatus? Stat
     SourceKind? Source = null, DateTimeOffset? From = null, DateTimeOffset? To = null);
 public sealed record BatchHistoryItem(BatchId Id, string Name, SourceKind Source, BatchStatus Status,
     DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int JobCount, long SourceBytes,
-    long OutputBytes, decimal? ReductionPercent, string Preset, PublicationState Publication);
+    long OutputBytes, decimal? ReductionPercent, string Preset, PublicationState Publication,
+    TimeSpan ProcessingDuration);
 public sealed record ArtifactView(ArtifactRef Key, long SizeBytes, bool Exists, bool IsPartial);
 public sealed record JobOperationsView(JobId Id, string FileName, JobState State,
     PublicationState Publication, DateTimeOffset UpdatedAt, PresetId Preset, long? SourceBytes,
     long? OutputBytes, IReadOnlyList<ValidationFinding> Findings, IReadOnlyList<JobLogEntry> Logs,
     IReadOnlyList<ArtifactView> Artifacts, bool CanRetry, bool CanDelete,
-    bool NotBeneficialPublicationOverride, string? PublishedAssetId);
+    bool NotBeneficialPublicationOverride, string? PublishedAssetId, TimeSpan ProcessingDuration);
 public sealed record BatchOperationsView(BatchHistoryItem Batch, ConnectionId? ConnectionId,
     IReadOnlyList<JobOperationsView> Jobs);
 public sealed record StorageJobView(BatchId BatchId, string BatchName, JobId JobId, string FileName,

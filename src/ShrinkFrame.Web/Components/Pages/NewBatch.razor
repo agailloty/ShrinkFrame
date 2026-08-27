@@ -176,13 +176,13 @@
         <div class="d-flex flex-wrap align-items-center gap-2 mb-2" role="status" aria-live="polite">
             @if (IsProcessing) { <span class="spinner-border spinner-border-sm text-primary" aria-hidden="true"></span> }
             <strong>@BatchActivityText</strong>
-            <span class="text-body-secondary">@batchProgress.FinishedJobs of @batchProgress.TotalJobs finished · @batchProgress.FailedJobs failed · @batchProgress.CancelledJobs cancelled</span>
+            <span class="text-body-secondary">@batchProgress.FinishedJobs of @batchProgress.TotalJobs finished · @batchProgress.FailedJobs failed · @batchProgress.CancelledJobs cancelled · @Duration(BatchProcessingDuration) processing time</span>
         </div>
         <progress class="w-100" max="100" value="@batchProgress.Percentage" aria-label="Batch progress">@batchProgress.Percentage%</progress>
         <div class="form-text">Updates automatically every second. Last update: @LastUpdatedText</div>
     }
     <button class="btn btn-sm btn-outline-secondary mt-2" disabled="@refreshing" @onclick="RefreshResultsAsync">@(refreshing ? "Refreshing..." : "Refresh now")</button>
-    <div class="table-responsive mt-3"><table class="table align-middle wizard-card-table processing-table"><thead><tr><th>Video</th><th>State</th><th>Progress</th><th>Compressed size / savings</th><th>Technical details</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody>
+    <div class="table-responsive mt-3"><table class="table align-middle wizard-card-table processing-table"><thead><tr><th>Video</th><th>State</th><th>Progress</th><th>Processing time</th><th>Compressed size / savings</th><th>Technical details</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody>
     @foreach (var job in OrderedJobs)
     {
         var runtime = runtimes.GetValueOrDefault(job.Id);
@@ -194,7 +194,7 @@
             {
                 <progress class="w-100" max="100" value="@jobPercent" aria-label="Progress for @job.FileName">@jobPercent%</progress>
             }
-        </td><td>
+        </td><td>@Duration(runtime?.Progress?.Compression?.Elapsed ?? TimeSpan.Zero)</td><td>
             @if (runtime?.Progress?.Compression?.OutputBytes is long outputBytes)
             {
                 <div><strong>@Bytes(outputBytes)</strong></div>
@@ -239,6 +239,7 @@
 }
 
 @code {
+    [SupplyParameterFromQuery(Name = "batchId")] private Guid? RequestedBatchId { get; set; }
     private ElementReference dropZone; private IJSObjectReference? module; private DotNetObjectReference<NewBatch>? self; private bool uploadInitialized;
     private SourceKind sourceKind = SourceKind.BrowserUpload; private string batchName = $"Browser upload {DateTime.Now:yyyy-MM-dd HH:mm}";
     private BatchWizardView? batch; private ConnectionId? immichConnection; private IReadOnlyList<BatchSelection> immichSelection = [];
@@ -265,8 +266,9 @@
     private string StepDescription => activeStep switch { 1 => "Choose where the videos come from.", 2 => "Select the videos to compress.", 3 => "Choose quality and output settings.", 4 => "Check capacity and effective settings before starting.", 5 => "Follow every video without losing sight of failures.", 6 => "Download or publish completed results.", _ => "" };
     private string BatchActivityText => batchProgress?.Status switch { BatchStatus.Acquiring => "Acquiring source videos", BatchStatus.Processing => "Processing videos", BatchStatus.Completed => "Processing complete", BatchStatus.Cancelled => "Batch cancelled", _ => "Preparing batch" };
     private string LastUpdatedText => lastUpdated?.ToLocalTime().ToString("HH:mm:ss") ?? "waiting for the first update";
+    private TimeSpan BatchProcessingDuration => TimeSpan.FromTicks(runtimes.Values.Sum(x => x.Progress?.Compression?.Elapsed.Ticks ?? 0));
 
-    protected override async Task OnInitializedAsync() { ProgressHub.Changed += ProgressChanged; refreshLoop = RefreshLoopAsync(refreshCancellation.Token); allConnections = await Connections.ListAsync(); publishConnections = allConnections.Where(x => x.Enabled && x.Compatibility == CompatibilityResult.Compatible && x.Capabilities.CanPublish).ToArray(); var preferred = publishConnections.FirstOrDefault(x => x.IsDefault) ?? publishConnections.FirstOrDefault(); publicationDestination = preferred?.Id.Value.ToString("D") ?? ""; }
+    protected override async Task OnInitializedAsync() { ProgressHub.Changed += ProgressChanged; refreshLoop = RefreshLoopAsync(refreshCancellation.Token); allConnections = await Connections.ListAsync(); publishConnections = allConnections.Where(x => x.Enabled && x.Compatibility == CompatibilityResult.Compatible && x.Capabilities.CanPublish).ToArray(); var preferred = publishConnections.FirstOrDefault(x => x.IsDefault) ?? publishConnections.FirstOrDefault(); publicationDestination = preferred?.Id.Value.ToString("D") ?? ""; if (RequestedBatchId is Guid requested) { batch = await Wizard.GetAsync(BatchId.From(requested)); if (batch is null) { errorCode = "batch.not_found"; error = "The requested batch was not found."; } else { batchName = batch.Name; sourceKind = batch.SourceKind; immichConnection = batch.ConnectionId; LoadOptions(batch.DefaultOptions); activeStep = batch.Status == BatchStatus.Draft ? 3 : 5; if (IsLocked) await RefreshRuntimeAsync(); } } }
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (activeStep != 2 || sourceKind != SourceKind.BrowserUpload || uploadInitialized) return;
@@ -366,6 +368,7 @@
     }
     private static string SavingsClass(long? sourceBytes, long outputBytes) => sourceBytes is > 0 && outputBytes < sourceBytes ? "text-success" : sourceBytes is > 0 && outputBytes >= sourceBytes ? "text-warning" : "text-body-secondary";
     private static string Bitrate(long? value) => value.HasValue ? $"{value.Value / 1000d:N0} kb/s" : "—";
+    private static string Duration(TimeSpan value) => value <= TimeSpan.Zero ? "Not started" : value.TotalHours >= 1 ? $"{(int)value.TotalHours}h {value.Minutes:D2}m {value.Seconds:D2}s" : $"{value.Minutes}m {value.Seconds:D2}s";
     private void LoadOptions(CompressionOptions value) => (videoCodec, crf, speed, resolution, audio, suffix) = (value.VideoCodec, value.Crf, value.EncoderPreset, value.MaximumResolution, value.AudioMode, value.Suffix);
     private static string CodecLabel(VideoCodec value) => value == VideoCodec.H265 ? "H.265 / HEVC" : "H.264";
     private async Task RunAsync(Func<Task> action) { error = errorCode = null; runningAction = true; try { await action(); } catch (DomainException ex) { errorCode = ex.Code; error = ex.Message; } catch (ImmichConnectionException ex) { errorCode = ex.Code; error = ex.Message; } catch (Exception ex) { errorCode = "batch.invalid"; error = ex.Message; } finally { runningAction = false; } }
