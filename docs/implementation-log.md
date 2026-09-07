@@ -842,3 +842,11 @@ Verification performed:
 - A successfully confirmed Immich batch now clears its persisted cross-page asset selection after the jobs have captured that selection.
 - A successfully confirmed browser-upload batch clears its tab-scoped draft identifier and local file handles. Restoration also rejects an older identifier when its batch is no longer a draft.
 - Refreshing or reconnecting while preparing a draft still restores its selection; deliberately starting the next batch begins empty.
+
+## 2026-09-07 - Keep storage deletion confirmation beside the selected job
+
+- Moved the deletion confirmation from below the entire inventory into the selected job's table row, so long inventories no longer hide the next step below the viewport.
+- Added an in-progress label, duplicate-submission protection, and recoverable generic error feedback if deletion throws. Explicit confirmation and existing server-side deletion guards remain required.
+- Deletion remains per job; the existing service removes a batch when its last job is deleted.
+- Verification: Release build passed with zero warnings/errors. Browser interaction was not exercised; manually check a long inventory, confirmation/cancellation, successful removal, and a failed deletion with retry.
+- Automated verification: all 215 tests passed (168 Domain, 47 Infrastructure), including existing confirmation, active-job, reference-protection, and artifact/history deletion coverage.
