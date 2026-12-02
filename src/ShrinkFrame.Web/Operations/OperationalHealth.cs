@@ -24,8 +24,8 @@ public sealed class OperationalHealthService(
         var database = await CheckDatabaseAsync(cancellationToken);
         var workPath = await CheckWorkPathAsync(cancellationToken);
         var tools = media.Current.Available
-            ? new HealthComponent("Healthy", $"{media.Current.FfmpegVersion}; {media.Current.FfprobeVersion}")
-            : new HealthComponent("Unhealthy", "ffmpeg or ffprobe is unavailable.");
+            ? new HealthComponent("Healthy", $"{media.Current.FfmpegVersion}; {media.Current.FfprobeVersion}; {media.Current.MagickVersion}")
+            : new HealthComponent("Unhealthy", "ffmpeg, ffprobe, or ImageMagick is unavailable.");
         var disk = CheckDisk();
         var status = database.Status == "Unhealthy" || workPath.Status == "Unhealthy" || tools.Status == "Unhealthy"
             ? "Unhealthy" : disk.Status == "Degraded" ? "Degraded" : "Healthy";

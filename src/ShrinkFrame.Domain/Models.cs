@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 namespace ShrinkFrame.Domain;
 
 public enum SourceKind { BrowserUpload, Immich }
+public enum MediaKind { Video, Image }
 public enum BatchStatus { Draft, Acquiring, Processing, Completed, Cancelled }
 public enum JobState { Draft, Acquiring, Probing, Queued, Compressing, Validating, Ready, NotBeneficial, Failed, Cancelled, Interrupted }
 public enum PublicationState { NotRequested, Publishing, Published, PartiallyPublished, Failed }
@@ -12,6 +13,7 @@ public enum AudioMode { Auto, Copy, Aac }
 public enum VideoCodec { H264, H265 }
 public enum EncoderPreset { Ultrafast, Superfast, Veryfast, Faster, Fast, Medium, Slow, Slower, Veryslow }
 public enum CompatibilityResult { Unknown, Compatible, Warning, Incompatible }
+public enum ImageTargetFormat { Keep, Jpeg, Png, WebP, Gif, Tiff }
 
 public sealed record VideoSourceRef
 {
@@ -85,7 +87,14 @@ public sealed record ValidationFinding(string Code, FindingSeverity Severity, st
 public sealed record VideoValidationSnapshot(
     string Container, TimeSpan Duration, int Width, int Height, string VideoCodec,
     DateTimeOffset? CaptureTime, int EffectiveRotation, double? Latitude = null,
-    double? Longitude = null, bool HasAudio = false);
+    double? Longitude = null, bool HasAudio = false,
+    IReadOnlyDictionary<string, string>? FormatTags = null);
+
+public sealed record ImageValidationSnapshot(
+    string Format, int Width, int Height, int Orientation, DateTimeOffset? CaptureTime,
+    double? Latitude = null, double? Longitude = null,
+    IReadOnlyDictionary<string, string>? Properties = null,
+    IReadOnlyList<string>? Profiles = null);
 
 public sealed record TransferProgress(long BytesTransferred, long? TotalBytes);
 public sealed record CompressionProgress(decimal? Percentage, TimeSpan Processed, decimal? Speed, TimeSpan Elapsed,

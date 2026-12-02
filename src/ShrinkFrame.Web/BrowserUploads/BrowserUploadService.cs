@@ -16,13 +16,14 @@ public sealed class BrowserUploadService(
     IWorkStorage storage,
     IArtifactPathResolver paths,
     IMediaProbe probe,
+    IImageProbe imageProbe,
     TimeProvider time,
     IOptions<BrowserUploadOptions> optionsAccessor)
 {
     private readonly BrowserUploadOptions options = optionsAccessor.Value;
 
     public async Task<BrowserUploadResult> UploadAsync(BatchId batchId, string displayFileName, string browserMimeType,
-        long? contentLength, Stream requestBody, CancellationToken cancellationToken)
+        long? contentLength, Stream requestBody, CancellationToken cancellationToken, string? imagePresetId = null)
     {
         var batch = await batches.GetAsync(batchId, cancellationToken);
         if (batch is null || batch.SourceKind != SourceKind.BrowserUpload)
@@ -30,9 +31,12 @@ public sealed class BrowserUploadService(
 
         displayFileName = DisplayName(displayFileName);
         var jobId = JobId.New();
+        var kind = IsImage(displayFileName, browserMimeType) ? MediaKind.Image : MediaKind.Video;
         var preset = BuiltInPresets.Get(new PresetId("compact"));
+        var imagePreset = kind == MediaKind.Image ? BuiltInImagePresets.Get(new PresetId(string.IsNullOrWhiteSpace(imagePresetId) ? "image-optimized" : imagePresetId)) : null;
         var job = new CompressionJob(jobId, batchId, VideoSourceRef.Browser(displayFileName),
-            preset.Id, batch.DefaultOptions, time.GetUtcNow());
+            kind == MediaKind.Image ? imagePreset!.Id : preset.Id, batch.DefaultOptions, time.GetUtcNow(),
+            kind, imagePreset?.Options);
         var stored = await jobs.AddAsync(job, cancellationToken);
         batch.AddJob(jobId, job.Source, time.GetUtcNow());
         await batches.UpdateAsync(batch, cancellationToken);
@@ -77,26 +81,50 @@ public sealed class BrowserUploadService(
             job.TransitionTo(JobState.Probing, time.GetUtcNow());
             version = await jobs.UpdateAsync(job, version, cancellationToken);
 
-            MediaProbeResult probed;
-            try
+            VideoMetadata metadata;
+            var probedPath = paths.ResolveExisting(allocation.Final);
+            if (kind == MediaKind.Image)
             {
-                probed = await probe.ProbeAsync(paths.ResolveExisting(allocation.Final), cancellationToken);
+                ImageProbeResult imageProbed;
+                try
+                {
+                    imageProbed = await imageProbe.ProbeAsync(probedPath, cancellationToken);
+                }
+                catch (Exception exception) when (exception is InvalidDataException or MediaProcessException)
+                {
+                    await DeleteSourceAsync(batchId, jobId, allocation, CancellationToken.None);
+                    job.Fail("upload.not_image", "The uploaded file is not a supported image.", time.GetUtcNow());
+                    await jobs.UpdateAsync(job, version, CancellationToken.None);
+                    return Error(jobId.Value, displayFileName, "upload.not_image", "The file is not a supported image.", total, hashText);
+                }
+                metadata = new VideoMetadata(DisplayName(displayFileName), string.IsNullOrWhiteSpace(browserMimeType)
+                    ? "application/octet-stream" : browserMimeType, total, TimeSpan.Zero,
+                    imageProbed.Width, imageProbed.Height, imageProbed.Format.ToLowerInvariant(), [],
+                    imageProbed.CaptureTime, imageProbed.EffectiveRotation, latitude: imageProbed.Latitude, longitude: imageProbed.Longitude);
             }
-            catch (Exception exception) when (exception is InvalidDataException or MediaProcessException)
+            else
             {
-                await DeleteSourceAsync(batchId, jobId, allocation, CancellationToken.None);
-                job.Fail("upload.not_video", "The uploaded file does not contain a playable video stream.", time.GetUtcNow());
-                await jobs.UpdateAsync(job, version, CancellationToken.None);
-                return Error(jobId.Value, displayFileName, "upload.not_video", "The file is not a supported video.", total, hashText);
-            }
+                MediaProbeResult probed;
+                try
+                {
+                    probed = await probe.ProbeAsync(probedPath, cancellationToken);
+                }
+                catch (Exception exception) when (exception is InvalidDataException or MediaProcessException)
+                {
+                    await DeleteSourceAsync(batchId, jobId, allocation, CancellationToken.None);
+                    job.Fail("upload.not_video", "The uploaded file does not contain a playable video stream.", time.GetUtcNow());
+                    await jobs.UpdateAsync(job, version, CancellationToken.None);
+                    return Error(jobId.Value, displayFileName, "upload.not_video", "The file is not a supported video.", total, hashText);
+                }
 
-            var video = probed.PrimaryVideo;
-            var metadata = new VideoMetadata(DisplayName(displayFileName), string.IsNullOrWhiteSpace(browserMimeType)
-                ? "application/octet-stream" : browserMimeType, total, probed.Duration,
-                video.Width ?? throw new InvalidDataException("Video width is unavailable."),
-                video.Height ?? throw new InvalidDataException("Video height is unavailable."), video.CodecName,
-                probed.Streams.Where(x => x.CodecType == "audio").Select(x => x.CodecName).ToArray(),
-                probed.CaptureTime, probed.EffectiveRotation, latitude: probed.Latitude, longitude: probed.Longitude);
+                var video = probed.PrimaryVideo;
+                metadata = new VideoMetadata(DisplayName(displayFileName), string.IsNullOrWhiteSpace(browserMimeType)
+                    ? "application/octet-stream" : browserMimeType, total, probed.Duration,
+                    video.Width ?? throw new InvalidDataException("Video width is unavailable."),
+                    video.Height ?? throw new InvalidDataException("Video height is unavailable."), video.CodecName,
+                    probed.Streams.Where(x => x.CodecType == "audio").Select(x => x.CodecName).ToArray(),
+                    probed.CaptureTime, probed.EffectiveRotation, latitude: probed.Latitude, longitude: probed.Longitude);
+            }
             job.RecordProbe(metadata, allocation.Final);
             await jobs.UpdateAsync(job, version, cancellationToken);
             await jobs.SaveProgressAsync(jobId, new(new TransferProgress(total, total), null, time.GetUtcNow()), cancellationToken);
@@ -133,6 +161,14 @@ public sealed class BrowserUploadService(
     private Task<StorageDeletionReport> DeleteSourceAsync(BatchId batchId, JobId jobId, ArtifactAllocation allocation, CancellationToken token)
         => storage.DeleteKnownAsync([
             new(batchId, jobId, allocation.Partial), new(batchId, jobId, allocation.Final)], token);
+
+    internal static bool IsImage(string fileName, string mimeType)
+    {
+        if (!string.IsNullOrWhiteSpace(mimeType) && mimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) return true;
+        var extension = Path.GetExtension(fileName).ToLowerInvariant();
+        return extension is ".jpg" or ".jpeg" or ".png" or ".webp" or ".gif" or ".tif" or ".tiff"
+            or ".bmp" or ".avif" or ".heic" or ".heif";
+    }
 
     private static string DisplayName(string value)
     {

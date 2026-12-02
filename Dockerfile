@@ -26,14 +26,21 @@ RUN dotnet publish src/ShrinkFrame.Web/ShrinkFrame.Web.csproj \
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.10-noble@sha256:f1126d438ccc359f51cc6d4701a8deae513856cf10f5fe645d29ea6403dcac6b AS runtime
 
-# Ubuntu Noble archive package. The exact version is intentionally fail-closed.
+# Ubuntu Noble archive packages. The exact versions are intentionally fail-closed.
+# Noble ships ImageMagick 6, whose unified entry point is `convert`; expose it under the
+# ImageMagick 7 name `magick` so the application always invokes the magick CLI.
 ARG FFMPEG_VERSION=7:6.1.1-3ubuntu5
+ARG IMAGEMAGICK_VERSION=8:6.9.12.98+dfsg1-5.2build2
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends "ffmpeg=${FFMPEG_VERSION}" \
+    && apt-get install --yes --no-install-recommends "ffmpeg=${FFMPEG_VERSION}" "imagemagick=${IMAGEMAGICK_VERSION}" \
+    && ln -s /usr/bin/convert /usr/local/bin/magick \
     && ffmpeg -hide_banner -version \
     && ffprobe -hide_banner -version \
     && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q 'libx264' \
     && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q 'libx265' \
+    && magick -version \
+    && identify -version \
+    && magick -list format 2>/dev/null | grep -qi 'WEBP' \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

@@ -63,6 +63,7 @@ internal sealed class JobConfiguration : IEntityTypeConfiguration<JobEntity>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.SourceKind).HasMaxLength(32);
         builder.Property(x => x.SourceId).HasMaxLength(500);
+        builder.Property(x => x.MediaKind).HasMaxLength(16);
         builder.Property(x => x.PresetId).HasMaxLength(100);
         builder.Property(x => x.EncoderPreset).HasMaxLength(32);
         builder.Property(x => x.VideoCodec).HasMaxLength(16);

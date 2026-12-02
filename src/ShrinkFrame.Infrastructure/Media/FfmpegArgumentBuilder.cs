@@ -25,15 +25,17 @@ public sealed class FfmpegArgumentBuilder(MediaToolOptions options)
         };
         if (request.AudioStreamIndex is int audioIndex) args.AddRange(["-map", $"0:{audioIndex}"]);
         var encoder = request.Options.VideoCodec == VideoCodec.H265 ? "libx265" : "libx264";
-        args.AddRange(["-map_metadata", "0", "-map_chapters", "0", "-c:v", encoder,
+        args.AddRange(["-map_metadata", "0", "-map_chapters", "0",
+            "-map_metadata:s:v:0", $"0:{request.VideoStreamIndex}", "-c:v", encoder,
             "-preset", request.Options.EncoderPreset.ToString().ToLowerInvariant(),
             "-crf", request.Options.Crf.ToString(CultureInfo.InvariantCulture),
             "-pix_fmt", "yuv420p", "-vf", $"scale={target.Width}:{target.Height}:flags=lanczos",
             "-metadata:s:v:0", $"rotate={request.EffectiveRotation}"]);
         if (request.Options.VideoCodec == VideoCodec.H265) args.AddRange(["-tag:v", "hvc1"]);
-        if (request.AudioStreamIndex is int)
+        if (request.AudioStreamIndex is int audio)
         {
             var mode = MediaPolicies.ResolveAudioMode(request.Options.AudioMode, request.AudioCodec ?? "unknown");
+            args.AddRange(["-map_metadata:s:a:0", $"0:{audio}"]);
             args.AddRange(mode == AudioMode.Copy
                 ? ["-c:a", "copy"]
                 : ["-c:a", "aac", "-b:a", $"{options.AacBitrateKbps}k"]);

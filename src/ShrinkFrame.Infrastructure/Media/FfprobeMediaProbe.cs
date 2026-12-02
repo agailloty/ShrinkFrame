@@ -58,7 +58,7 @@ public sealed class FfprobeMediaProbe(MediaToolOptions options) : IMediaProbe
         var capture = CaptureTime(formatTags, root.GetProperty("streams"));
         var location = Location(formatTags);
         return new(Text(format, "format_name") ?? "unknown", duration, capture, location?.Latitude, location?.Longitude,
-            NormalizeRotation(video.Rotation ?? 0), streams, json);
+            NormalizeRotation(video.Rotation ?? 0), streams, json, formatTags);
     }
 
     private static async Task ReadLinesAsync(StreamReader reader, BoundedLineTail tail)

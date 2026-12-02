@@ -90,3 +90,53 @@ Run the cancellation coverage, which generates a 30-second synthetic fixture, ca
 ```powershell
 dotnet test tests/ShrinkFrame.Infrastructure.Tests/ShrinkFrame.Infrastructure.Tests.csproj --configuration Release --filter Compressor_cancellation_awaits_exit_and_removes_partial_output
 ```
+
+## Image processing (ImageMagick)
+
+Version 1.x adds image jobs for browser-upload batches. A job carries `MediaKind = Image` and an
+`ImageProcessingOptions` snapshot (target format, quality 1-100, maximum resolution, filename suffix).
+Image presets are stable IDs: `image-optimized` (keep format, quality 85), `image-webp` (WebP 80),
+`image-jpeg` (JPEG 82), `image-web-small` (WebP 75, max 1080p).
+
+### Tooling
+
+Bundle the pinned Ubuntu Noble `imagemagick` package in the Docker image and expose its entry point
+under the name `magick` (`convert` on ImageMagick 6). At startup, probe `magick -version` and
+`identify -version` alongside FFmpeg and expose all three through health/details. All ImageMagick
+invocations use `ProcessStartInfo.ArgumentList`; no shell.
+
+### Probing
+
+`identify -verbose` provides format, geometry, the full EXIF/property inventory, GPS coordinates,
+and embedded profile names. The parser derives capture time (`exif:DateTimeOriginal`, then
+`CreateDate`/`DateTimeDigitized`, treated as UTC), EXIF orientation (effective rotation 0/90/180/270),
+and GPS latitude/longitude (DMS rationals plus hemisphere refs).
+
+### Processing
+
+`magick <input> [-limit thread N] -resize <WxH>> [-quality Q] <partial output>`. The `>` flag never
+upscales; dimensions stay within the selected maximum and are evened by the shared target-dimension
+policy. `-quality` is only passed for lossy targets (JPEG/WebP/TIFF). Output format is chosen by the
+output extension (`.jpg/.png/.webp/.gif/.tiff`), so the server computes the final file name with
+`BuildImageOutputFileName`. Metadata preservation is the ImageMagick default: the pipeline never
+passes `-strip` and never bakes orientation into pixels, so EXIF/XMP/IPTC/ICC profiles and the
+orientation tag survive conversion. Cancellation kills the process tree and deletes the partial
+output, exactly like the video path.
+
+### Validation
+
+Output is accepted only when the exit code is zero, the final probe succeeds, the output format
+matches the target, dimensions are positive, not upscaled, and within the maximum, capture date is
+unchanged (blocking), EXIF orientation is unchanged (blocking), and every input EXIF property and
+embedded profile is retained (each loss is a warning). A valid output not smaller than the input is
+`NotBeneficial`, as for videos.
+
+## Video metadata preservation
+
+FFmpeg mapping is deliberate and complete: global metadata (`-map_metadata 0`), chapters
+(`-map_chapters 0`), and per-stream metadata of the selected video and audio streams
+(`-map_metadata:s:v:0 0:<videoIndex>`, `-map_metadata:s:a:0 0:<audioIndex>`). Validation compares the
+input and output container tag sets and records a warning for any tag that is lost or changed,
+excluding tags FFmpeg legitimately rewrites when remuxing (`major_brand`, `minor_version`,
+`compatible_brands`, `encoder`, `lavf_version`). Capture-date and effective-rotation loss remain
+blocking.

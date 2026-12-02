@@ -2,7 +2,7 @@ name: shrinkframe
 
 services:
   shrinkframe:
-    image: ghcr.io/agailloty/shrinkframe:v1.0.0
+    image: ghcr.io/agailloty/shrinkframe:v1.3.0
     restart: unless-stopped
     init: false
     stop_grace_period: 35s

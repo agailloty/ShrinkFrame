@@ -32,7 +32,7 @@ public sealed record CapacityAdmission(
 
 public interface IWorkStorage
 {
-    ArtifactAllocation Allocate(BatchId batchId, JobId jobId, ArtifactKind kind);
+    ArtifactAllocation Allocate(BatchId batchId, JobId jobId, ArtifactKind kind, string? fileName = null);
     Task<Stream> OpenCreateNewAsync(ArtifactRef partialArtifact, CancellationToken cancellationToken = default);
     Task<Stream> OpenReadAsync(ArtifactRef artifact, CancellationToken cancellationToken = default);
     Task<long> CopyToNewAsync(Stream source, ArtifactRef partialArtifact, CancellationToken cancellationToken = default);

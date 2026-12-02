@@ -850,3 +850,12 @@ Verification performed:
 - Deletion remains per job; the existing service removes a batch when its last job is deleted.
 - Verification: Release build passed with zero warnings/errors. Browser interaction was not exercised; manually check a long inventory, confirmation/cancellation, successful removal, and a failed deletion with retry.
 - Automated verification: all 215 tests passed (168 Domain, 47 Infrastructure), including existing confirmation, active-job, reference-protection, and artifact/history deletion coverage.
+
+## 2026-12-02 - Image processing with ImageMagick and full metadata preservation
+
+- Browser-upload batches now accept images alongside videos. Jobs carry a `MediaKind` (`Video`/`Image`) and, for images, an `ImageProcessingOptions` snapshot (target format, quality, maximum resolution, suffix) persisted as JSON in SQLite (`AddImageProcessing` migration).
+- Image pipeline uses ImageMagick (`magick`/`identify`, pinned Ubuntu Noble `imagemagick` package in the Docker image): `identify -verbose` probes format, geometry, EXIF properties, GPS and embedded profiles; `magick <input> -resize WxH> [-quality Q] <output>` resizes (never upscales) and converts format. No `-strip`: EXIF/XMP/IPTC/ICC metadata is preserved by default.
+- Image validation (`ImageOutputValidationPolicy`) blocks on format mismatch, upscale/oversize, capture-date or orientation loss, and warns on any lost EXIF property or embedded profile.
+- Video pipeline now maps stream-level metadata explicitly (`-map_metadata:s:v:0`, `-map_metadata:s:a:0` from the selected input streams) in addition to global metadata and chapters, and validation warns when any input container tag is lost or changed (excluding tags FFmpeg legitimately rewrites).
+- Image presets: `image-optimized` (keep format, q85), `image-webp` (WebP q80), `image-jpeg` (JPEG q82), `image-web-small` (WebP q75, max 1080p). Image results download with the correct extension/content type and can be reprocessed or published to Immich with the image file name.
+- Verification: Release build clean; 233 tests passed (180 Domain, 53 Infrastructure) including magick argument building, verbose probe parsing, image/video validation policy, and metadata mapping tests.

@@ -1,7 +1,19 @@
+using System.Text.Json;
 using ShrinkFrame.Application;
 using ShrinkFrame.Domain;
 
 namespace ShrinkFrame.Infrastructure.Persistence;
+
+internal static class ImageOptionsSerializer
+{
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
+    };
+    public static string Serialize(ImageProcessingOptions options) => JsonSerializer.Serialize(options, Options);
+    public static ImageProcessingOptions Deserialize(string json) => JsonSerializer.Deserialize<ImageProcessingOptions>(json, Options)
+        ?? throw new InvalidOperationException("Persisted image options are invalid.");
+}
 
 internal static class PersistenceMapper
 {
@@ -48,7 +60,9 @@ internal static class PersistenceMapper
         var entity = new JobEntity
         {
             Id = job.Id.Value, BatchId = job.BatchId.Value, SourceKind = job.Source.Kind.ToString(), SourceId = job.Source.SourceId,
-            SourceConnectionId = job.Source.ConnectionId?.Value, PresetId = job.PresetId.Value,
+            SourceConnectionId = job.Source.ConnectionId?.Value, MediaKind = job.Kind.ToString(),
+            ImageOptionsJson = job.ImageOptions is null ? null : ImageOptionsSerializer.Serialize(job.ImageOptions),
+            PresetId = job.PresetId.Value,
             Crf = job.EffectiveOptions.Crf, VideoCodec = job.EffectiveOptions.VideoCodec.ToString(), EncoderPreset = job.EffectiveOptions.EncoderPreset.ToString(),
             MaximumResolution = job.EffectiveOptions.MaximumResolution.ToString(), AudioMode = job.EffectiveOptions.AudioMode.ToString(),
             Suffix = job.EffectiveOptions.Suffix, State = job.State.ToString(), PublicationState = job.PublicationState.ToString(),
@@ -95,12 +109,14 @@ internal static class PersistenceMapper
             Options(entity.Crf, entity.EncoderPreset, entity.MaximumResolution, entity.AudioMode, entity.Suffix, entity.VideoCodec),
             Parse<JobState>(entity.State), Parse<PublicationState>(entity.PublicationState), entity.NotBeneficialPublicationOverride,
             entity.PublishedAssetId, metadata, Artifact(entity.SourceArtifactKey), Artifact(entity.OutputArtifactKey),
-            entity.CreatedAt, entity.UpdatedAt, entity.Findings.Select(x => new ValidationFinding(x.Code, Parse<FindingSeverity>(x.Severity), x.Message)));
+            entity.CreatedAt, entity.UpdatedAt, entity.Findings.Select(x => new ValidationFinding(x.Code, Parse<FindingSeverity>(x.Severity), x.Message)),
+            Parse<MediaKind>(entity.MediaKind), entity.ImageOptionsJson is null ? null : ImageOptionsSerializer.Deserialize(entity.ImageOptionsJson));
     }
 
     internal static void Copy(JobEntity source, JobEntity target)
     {
         target.SourceKind = source.SourceKind; target.SourceId = source.SourceId; target.SourceConnectionId = source.SourceConnectionId;
+        target.MediaKind = source.MediaKind; target.ImageOptionsJson = source.ImageOptionsJson;
         target.PresetId = source.PresetId; target.Crf = source.Crf; target.VideoCodec = source.VideoCodec; target.EncoderPreset = source.EncoderPreset;
         target.MaximumResolution = source.MaximumResolution; target.AudioMode = source.AudioMode; target.Suffix = source.Suffix;
         target.State = source.State; target.PublicationState = source.PublicationState;

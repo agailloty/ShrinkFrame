@@ -45,6 +45,8 @@ internal sealed class JobEntity
     public required string SourceKind { get; set; }
     public required string SourceId { get; set; }
     public Guid? SourceConnectionId { get; set; }
+    public required string MediaKind { get; set; }
+    public string? ImageOptionsJson { get; set; }
     public required string PresetId { get; set; }
     public int Crf { get; set; }
     public required string VideoCodec { get; set; }

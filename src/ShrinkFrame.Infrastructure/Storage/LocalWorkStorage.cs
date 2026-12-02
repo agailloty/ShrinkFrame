@@ -21,7 +21,7 @@ public sealed class LocalWorkStorage : IWorkStorage, IWorkStorageStartupValidato
         bufferSize = options.BufferSizeBytes;
     }
 
-    public ArtifactAllocation Allocate(BatchId batchId, JobId jobId, ArtifactKind kind)
+    public ArtifactAllocation Allocate(BatchId batchId, JobId jobId, ArtifactKind kind, string? fileName = null)
     {
         var prefix = $"batches/{batchId.Value:N}/jobs/{jobId.Value:N}";
         var (directory, file) = kind switch
@@ -33,6 +33,13 @@ public sealed class LocalWorkStorage : IWorkStorage, IWorkStorageStartupValidato
             ArtifactKind.FfmpegLog => ("logs", "ffmpeg.log"),
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
+        if (fileName is not null)
+        {
+            if (string.IsNullOrWhiteSpace(fileName) || fileName.IndexOfAny(['/', '\\', ':']) >= 0 ||
+                fileName.Any(char.IsControl) || fileName is "." or "..")
+                throw new ArgumentException("Artifact file name must be a safe leaf name.", nameof(fileName));
+            file = fileName;
+        }
         var final = new ArtifactRef($"{prefix}/{directory}/{file}");
         var dot = file.LastIndexOf('.');
         var partialFile = dot < 0 ? file + ".partial" : file[..dot] + ".partial" + file[dot..];

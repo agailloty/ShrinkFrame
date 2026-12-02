@@ -52,7 +52,7 @@
 @if (activeStep == 2)
 {
 <section class="mb-4" aria-labelledby="videos-heading">
-    <h2 id="videos-heading" class="h4">2. Select videos</h2>
+    <h2 id="videos-heading" class="h4">2. Select videos or images</h2>
     @if (sourceKind == SourceKind.Immich)
     {
         <ImmichVideoBrowser ConnectionChanged="ImmichConnectionChangedAsync" SelectionChanged="ImmichSelectionChanged" ErrorChanged="ImmichBrowserErrorChanged" />
@@ -60,8 +60,8 @@
     }
     else
     {
-        <div @ref="dropZone" class="upload-drop-zone" tabindex="0" role="button" aria-label="Drop video files here or open the file picker">
-            <p class="mb-2">Drag and drop video files here</p><button type="button" class="btn btn-outline-primary" @onclick="OpenPickerAsync" disabled="@IsLocked">Choose files</button><input data-upload-picker type="file" multiple class="visually-hidden" />
+        <div @ref="dropZone" class="upload-drop-zone" tabindex="0" role="button" aria-label="Drop video or image files here or open the file picker">
+            <p class="mb-2">Drag and drop video or image files here</p><button type="button" class="btn btn-outline-primary" @onclick="OpenPickerAsync" disabled="@IsLocked">Choose files</button><input data-upload-picker type="file" multiple class="visually-hidden" />
         </div>
         @if (files.Count > 0)
         {
@@ -82,6 +82,11 @@
     @if (IsLocked) { <div class="alert alert-info">This batch is confirmed. Its option snapshots can no longer be edited.</div> }
     <label class="form-label" for="global-preset">Global built-in preset</label>
     <select id="global-preset" class="form-select" value="@globalPreset.Value" @onchange="GlobalPresetChanged" disabled="@IsLocked">@foreach (var preset in Wizard.Presets) { <option value="@preset.Id.Value">@preset.Name</option> }</select>
+    @if (batch.Jobs.Any(x => x.Kind == MediaKind.Image))
+    {
+        <label class="form-label mt-3" for="global-image-preset">Global image preset</label>
+        <select id="global-image-preset" class="form-select" value="@globalImagePreset.Value" @onchange="GlobalImagePresetChanged" disabled="@IsLocked">@foreach (var preset in Wizard.ImagePresets) { <option value="@preset.Id.Value">@preset.Name</option> }</select>
+    }
     <details class="advanced-settings mt-3">
     <summary>Advanced settings</summary>
     <div class="row g-3 mt-1">
@@ -93,8 +98,20 @@
         <div class="col-md-2"><label class="form-label" for="suffix">Filename suffix</label><InputText id="suffix" class="form-control" @bind-Value="suffix" disabled="@IsLocked" /></div>
     </div>
     </details>
-    <div class="table-responsive mt-3"><table class="table wizard-card-table preset-table"><thead><tr><th>Video</th><th>Preset</th></tr></thead><tbody>
-    @foreach (var job in batch.Jobs) { <tr><td>@job.FileName</td><td><select class="form-select" aria-label="Preset for @job.FileName" value="@SelectedPreset(job.Id)" @onchange="e => PerVideoChanged(job.Id, e.Value?.ToString())" disabled="@IsLocked"><option value="">Use global</option>@foreach (var preset in Wizard.Presets) { <option value="@preset.Id.Value">@preset.Name</option> }</select></td></tr> }
+    <div class="table-responsive mt-3"><table class="table wizard-card-table preset-table"><thead><tr><th>File</th><th>Preset</th></tr></thead><tbody>
+    @foreach (var job in batch.Jobs)
+    {
+        <tr><td>@job.FileName @if (job.Kind == MediaKind.Image) { <span class="badge text-bg-secondary ms-1">Image</span> }</td><td>
+        @if (job.Kind == MediaKind.Image)
+        {
+            <select class="form-select" aria-label="Image preset for @job.FileName" value="@SelectedPreset(job.Id)" @onchange="e => PerVideoChanged(job.Id, e.Value?.ToString())" disabled="@IsLocked"><option value="">Use global</option>@foreach (var preset in Wizard.ImagePresets) { <option value="@preset.Id.Value">@preset.Name</option> }</select>
+        }
+        else
+        {
+            <select class="form-select" aria-label="Preset for @job.FileName" value="@SelectedPreset(job.Id)" @onchange="e => PerVideoChanged(job.Id, e.Value?.ToString())" disabled="@IsLocked"><option value="">Use global</option>@foreach (var preset in Wizard.Presets) { <option value="@preset.Id.Value">@preset.Name</option> }</select>
+        }
+        </td></tr>
+    }
     </tbody></table></div>
 </section>
 <div class="wizard-actions"><button class="btn btn-outline-secondary" @onclick="() => OpenStep(2)">Back</button>@if (!IsLocked) { <button class="btn btn-primary" disabled="@(batch.Jobs.Count == 0)" @onclick="SaveAndShowSummaryAsync">Review summary</button> }</div>
@@ -234,7 +251,7 @@
     <h2 id="summary-heading" class="h4">4. Summary</h2>
     <p><strong>@batch.Jobs.Count</strong> videos · source artifacts @Bytes(batch.Capacity.SourceBytes) · required capacity @Bytes(batch.Capacity.RequiredBytes) · available @Bytes(batch.Capacity.AvailableBytes).</p>
     @if (batch.Capacity.HasWarning) { <div class="alert alert-warning" role="alert">Capacity estimate is @batch.Capacity.Reason. Compression cannot be confirmed without the explicit override.</div><div class="form-check"><InputCheckbox id="force-capacity" class="form-check-input" @bind-Value="forceCapacity" disabled="@IsLocked" /><label class="form-check-label" for="force-capacity">Force processing despite low capacity</label></div> }
-    <div class="table-responsive"><table class="table wizard-card-table summary-table"><thead><tr><th>Video</th><th>Source size</th><th>Persisted effective options</th></tr></thead><tbody>@foreach (var job in batch.Jobs) { <tr><td>@job.FileName</td><td>@Bytes(job.SizeBytes)</td><td>@CodecLabel(job.EffectiveOptions.VideoCodec), CRF @job.EffectiveOptions.Crf, @job.EffectiveOptions.EncoderPreset, @ResolutionLabel(job.EffectiveOptions.MaximumResolution), @job.EffectiveOptions.AudioMode, @job.EffectiveOptions.Suffix</td></tr> }</tbody></table></div>
+    <div class="table-responsive"><table class="table wizard-card-table summary-table"><thead><tr><th>File</th><th>Source size</th><th>Persisted effective options</th></tr></thead><tbody>@foreach (var job in batch.Jobs) { <tr><td>@job.FileName</td><td>@Bytes(job.SizeBytes)</td><td>@if (job.Kind == MediaKind.Image && job.ImageOptions is not null) { <text>@job.ImageOptions.TargetFormat, quality @job.ImageOptions.Quality, @ResolutionLabel(job.ImageOptions.MaximumResolution), @job.ImageOptions.Suffix</text> } else { <text>@CodecLabel(job.EffectiveOptions.VideoCodec), CRF @job.EffectiveOptions.Crf, @job.EffectiveOptions.EncoderPreset, @ResolutionLabel(job.EffectiveOptions.MaximumResolution), @job.EffectiveOptions.AudioMode, @job.EffectiveOptions.Suffix</text> }</td></tr> }</tbody></table></div>
 </section>
 <div class="wizard-actions"><button class="btn btn-outline-secondary" @onclick="() => OpenStep(3)">Back</button>@if (!IsLocked) { <button class="btn btn-success" disabled="@(batch.Capacity.RequiresOverride && !forceCapacity)" @onclick="ConfirmAsync">Confirm and start</button> }</div>
 }
@@ -245,7 +262,7 @@
     private SourceKind sourceKind = SourceKind.BrowserUpload; private string batchName = $"Browser upload {DateTime.Now:yyyy-MM-dd HH:mm}";
     private BatchWizardView? batch; private ConnectionId? immichConnection; private IReadOnlyList<BatchSelection> immichSelection = [];
     private readonly List<UploadRow> files = []; private readonly Dictionary<JobId, PresetId> perVideo = [];
-    private PresetId globalPreset = new("compact"); private VideoCodec videoCodec = VideoCodec.H265; private int crf = 30; private EncoderPreset speed = EncoderPreset.Medium;
+    private PresetId globalPreset = new("compact"); private PresetId globalImagePreset = new("image-optimized"); private VideoCodec videoCodec = VideoCodec.H265; private int crf = 30; private EncoderPreset speed = EncoderPreset.Medium;
     private MaximumResolution resolution = MaximumResolution.Keep; private AudioMode audio = AudioMode.Auto; private string suffix = "_V";
     private int activeStep = 1; private bool showSummary, forceCapacity; private string? errorCode, error;
     private bool refreshing, runningAction; private DateTimeOffset? lastUpdated;
@@ -296,9 +313,10 @@
     }
     private async Task CreateImmichBatchAsync() => await RunAsync(async () => { batch = await Wizard.CreateAsync(SourceKind.Immich, immichConnection, batchName); batch = await Wizard.AddImmichSelectionAsync(batch.Id, immichSelection); LoadOptions(batch.DefaultOptions); activeStep = 3; });
     private async Task GlobalPresetChanged(ChangeEventArgs e) { globalPreset = new(e.Value?.ToString() ?? "compact"); LoadOptions(BuiltInPresets.Snapshot(globalPreset)); await InvokeAsync(StateHasChanged); }
+    private async Task GlobalImagePresetChanged(ChangeEventArgs e) { globalImagePreset = new(e.Value?.ToString() ?? "image-optimized"); await InvokeAsync(StateHasChanged); }
     private void PerVideoChanged(JobId id, string? value) { if (string.IsNullOrEmpty(value)) perVideo.Remove(id); else perVideo[id] = new(value); }
     private string SelectedPreset(JobId id) => perVideo.TryGetValue(id, out var value) ? value.Value : "";
-    private async Task SaveAndShowSummaryAsync() => await RunAsync(async () => { var options = new CompressionOptions(crf, speed, resolution, audio, suffix, videoCodec); batch = await Wizard.SaveSettingsAsync(batch!.Id, new(batchName, globalPreset, options, perVideo)); showSummary = true; activeStep = 4; });
+    private async Task SaveAndShowSummaryAsync() => await RunAsync(async () => { var options = new CompressionOptions(crf, speed, resolution, audio, suffix, videoCodec); batch = await Wizard.SaveSettingsAsync(batch!.Id, new(batchName, globalPreset, options, perVideo, globalImagePreset)); showSummary = true; activeStep = 4; });
     private async Task ConfirmAsync() => await RunAsync(async () =>
     {
         batch = await Wizard.ConfirmAsync(batch!.Id, forceCapacity);
@@ -318,7 +336,7 @@
     });
     private async Task RefreshRuntimeAsync() { if (batch is null) return; foreach (var job in batch.Jobs) { var value = await WorkerStore.GetRuntimeAsync(job.Id); if (value is not null) runtimes[job.Id] = value; var publication = await Publications.GetAsync(job.Id); if (publication is not null) publicationResults[job.Id] = publication; } batchProgress = await WorkerStore.GetBatchProgressAsync(batch.Id); lastUpdated = Time.GetUtcNow(); }
     private async Task RefreshResultsAsync() => await RunAsync(async () => { refreshing = true; try { batch = await Wizard.GetAsync(batch!.Id); await RefreshRuntimeAsync(); } finally { refreshing = false; } });
-    private async Task RecompressAsync(BatchJobView job) => await RunAsync(async () => { await Results.RecompressAsync(job.Id, new(job.PresetId, job.EffectiveOptions)); batch = await Wizard.GetAsync(batch!.Id); await RefreshRuntimeAsync(); });
+    private async Task RecompressAsync(BatchJobView job) => await RunAsync(async () => { await Results.RecompressAsync(job.Id, new(job.PresetId, job.EffectiveOptions, job.ImageOptions)); batch = await Wizard.GetAsync(batch!.Id); await RefreshRuntimeAsync(); });
     private async Task ForcePublicationAsync(JobId id) => await RunAsync(async () => { await Results.AuthorizeNotBeneficialPublicationAsync(id); batch = await Wizard.GetAsync(batch!.Id); });
     private void SetPublicationSelected(JobId id, bool selected) { if (selected) publicationSelection.Add(id); else publicationSelection.Remove(id); }
     private void SetPublicationForce(JobId id, bool forced) { if (forced) publicationForce.Add(id); else publicationForce.Remove(id); }

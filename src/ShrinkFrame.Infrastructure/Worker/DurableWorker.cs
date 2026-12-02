@@ -115,13 +115,26 @@ public sealed class DurableWorker(IServiceScopeFactory scopes, DurableWorkerOpti
                 await Task.WhenAny(copyTask, Task.Delay(options.PersistProgressInterval, cancellation.Token));
             }
             var bytes = await copyTask; await storage.FinalizeAsync(allocation.Partial, allocation.Final, cancellation.Token);
-            var probe = await services.GetRequiredService<IMediaProbe>().ProbeAsync(services.GetRequiredService<IArtifactPathResolver>().ResolveExisting(allocation.Final), cancellation.Token);
-            var video = probe.PrimaryVideo;
-            var metadata = new VideoMetadata(detail.FileName, detail.MimeType ?? download.MimeType, bytes, probe.Duration,
-                video.Width ?? throw new InvalidDataException("Primary video width is missing."), video.Height ?? throw new InvalidDataException("Primary video height is missing."),
-                video.CodecName, probe.Streams.Where(x => x.CodecType == "audio").Select(x => x.CodecName).ToArray(),
-                probe.CaptureTime ?? detail.TakenAt, probe.EffectiveRotation, detail.Description, detail.Latitude, detail.Longitude,
-                detail.AlbumIds, detail.ModifiedAt);
+            var probedPath = services.GetRequiredService<IArtifactPathResolver>().ResolveExisting(allocation.Final);
+            VideoMetadata metadata;
+            if (job.Kind == MediaKind.Image)
+            {
+                var imageProbe = await services.GetRequiredService<IImageProbe>().ProbeAsync(probedPath, cancellation.Token);
+                metadata = new VideoMetadata(detail.FileName, detail.MimeType ?? download.MimeType, bytes, TimeSpan.Zero,
+                    imageProbe.Width, imageProbe.Height, imageProbe.Format.ToLowerInvariant(), [],
+                    imageProbe.CaptureTime ?? detail.TakenAt, imageProbe.EffectiveRotation, detail.Description,
+                    detail.Latitude, detail.Longitude, detail.AlbumIds, detail.ModifiedAt);
+            }
+            else
+            {
+                var probe = await services.GetRequiredService<IMediaProbe>().ProbeAsync(probedPath, cancellation.Token);
+                var video = probe.PrimaryVideo;
+                metadata = new VideoMetadata(detail.FileName, detail.MimeType ?? download.MimeType, bytes, probe.Duration,
+                    video.Width ?? throw new InvalidDataException("Primary video width is missing."), video.Height ?? throw new InvalidDataException("Primary video height is missing."),
+                    video.CodecName, probe.Streams.Where(x => x.CodecType == "audio").Select(x => x.CodecName).ToArray(),
+                    probe.CaptureTime ?? detail.TakenAt, probe.EffectiveRotation, detail.Description, detail.Latitude, detail.Longitude,
+                    detail.AlbumIds, detail.ModifiedAt);
+            }
             job.RecordProbe(metadata, allocation.Final); job.TransitionTo(JobState.Queued, time.GetUtcNow());
             await services.GetRequiredService<ICompressionJobRepository>().UpdateAsync(job, version, shutdown);
             var done = new JobProgressSnapshot(new TransferProgress(bytes, bytes), null, time.GetUtcNow()); progressHub.Report(job.Id, done); await PersistProgressAsync(job.Id, done, shutdown);
@@ -145,7 +158,13 @@ public sealed class DurableWorker(IServiceScopeFactory scopes, DurableWorkerOpti
         {
             if (job.SourceArtifact is null || job.OriginalMetadata is null) throw new InvalidOperationException("Queued job has no acquired source.");
             if (!services.GetRequiredService<IDiskCapacityService>().Evaluate(job.OriginalMetadata.SizeBytes).IsAdmitted) throw new IOException("Available work capacity is insufficient for compression.");
-            await queue.AppendLogAsync(job.Id, new(time.GetUtcNow(), "Information", "compression.started", "Compression started."), shutdown);
+            await queue.AppendLogAsync(job.Id, new(time.GetUtcNow(), "Information", "compression.started",
+                job.Kind == MediaKind.Image ? "Image processing started." : "Compression started."), shutdown);
+            if (job.Kind == MediaKind.Image)
+            {
+                version = await ProcessImageClaimAsync(services, queue, job, version, cancellation.Token, shutdown);
+                return;
+            }
             var paths = services.GetRequiredService<IArtifactPathResolver>(); var storage = services.GetRequiredService<IWorkStorage>();
             var inputPath = paths.ResolveExisting(job.SourceArtifact); var inputProbe = await services.GetRequiredService<IMediaProbe>().ProbeAsync(inputPath, cancellation.Token);
             await SaveProbeSnapshotAsync(storage, job, ArtifactKind.InputProbe, inputProbe.RawJson, cancellation.Token);
@@ -189,13 +208,60 @@ public sealed class DurableWorker(IServiceScopeFactory scopes, DurableWorkerOpti
         }
     }
 
+    private async Task<long> ProcessImageClaimAsync(IServiceProvider services, IWorkerStore queue, CompressionJob job,
+        long version, CancellationToken cancellation, CancellationToken shutdown)
+    {
+        var paths = services.GetRequiredService<IArtifactPathResolver>();
+        var storage = services.GetRequiredService<IWorkStorage>();
+        var inputPath = paths.ResolveExisting(job.SourceArtifact!);
+        var inputProbe = await services.GetRequiredService<IImageProbe>().ProbeAsync(inputPath, cancellation);
+        await SaveProbeSnapshotAsync(storage, job, ArtifactKind.InputProbe, inputProbe.RawOutput, cancellation);
+        if (job.ImageOptions is null) throw new InvalidOperationException("Image job has no image options.");
+        var outputFileName = MediaPolicies.BuildImageOutputFileName(job.OriginalMetadata!.FileName, job.ImageOptions, inputProbe.Format);
+        var allocation = storage.Allocate(job.BatchId, job.Id, ArtifactKind.Output, outputFileName);
+        var request = new ImageProcessingRequest(inputPath, ResolvePartialPath(paths, allocation.Partial),
+            inputProbe.Width, inputProbe.Height, inputProbe.Format, job.ImageOptions, outputFileName);
+        var result = await services.GetRequiredService<IImageProcessor>().ProcessAsync(request, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        if (!result.Succeeded) throw new InvalidOperationException($"ImageMagick failed: {result.DiagnosticTail}");
+        job.TransitionTo(JobState.Validating, time.GetUtcNow());
+        version = await services.GetRequiredService<ICompressionJobRepository>().UpdateAsync(job, version, shutdown);
+        var outputProbe = await services.GetRequiredService<IImageProbe>().ProbeAsync(request.PartialOutputPath, cancellation);
+        await SaveProbeSnapshotAsync(storage, job, ArtifactKind.OutputProbe, outputProbe.RawOutput, cancellation);
+        var findings = ImageOutputValidationPolicy.Validate(ImageSnapshot(inputProbe), ImageSnapshot(outputProbe), job.ImageOptions);
+        if (findings.Any(x => x.IsBlocking))
+        {
+            job.RejectValidation(findings, time.GetUtcNow());
+            await services.GetRequiredService<ICompressionJobRepository>().UpdateAsync(job, version, shutdown);
+            await storage.DeleteKnownAsync([new(job.BatchId, job.Id, allocation.Partial)], shutdown);
+            await queue.AppendLogAsync(job.Id, new(time.GetUtcNow(), "Error", "validation.failed",
+                string.Join(" ", findings.Where(x => x.IsBlocking).Select(x => $"{x.Code}: {x.Message}")) ), shutdown);
+            return version;
+        }
+        var outputBytes = new FileInfo(request.PartialOutputPath).Length;
+        await storage.FinalizeAsync(allocation.Partial, allocation.Final, cancellation);
+        job.CompleteValidation(outputBytes, allocation.Final, findings, time.GetUtcNow());
+        await services.GetRequiredService<ICompressionJobRepository>().UpdateAsync(job, version, shutdown);
+        var done = new JobProgressSnapshot(null,
+            new CompressionProgress(100m, TimeSpan.Zero, null, TimeSpan.Zero, null, null, null, outputBytes), time.GetUtcNow());
+        progressHub.Report(job.Id, done); await PersistProgressAsync(job.Id, done, shutdown);
+        await queue.AppendLogAsync(job.Id, new(time.GetUtcNow(), "Information", "compression.completed",
+            $"Image processing completed ({outputBytes} bytes, {job.State})."), shutdown);
+        return version;
+    }
+
+    private static ImageValidationSnapshot ImageSnapshot(ImageProbeResult probe)
+        => new(probe.Format, probe.Width, probe.Height, probe.Orientation, probe.CaptureTime,
+            probe.Latitude, probe.Longitude, probe.Properties, probe.Profiles);
+
     private static VideoValidationSnapshot Snapshot(MediaProbeResult probe, VideoMetadata? authoritative = null)
     {
         var video = probe.PrimaryVideo;
         return new(probe.Container, probe.Duration, video.Width ?? 0, video.Height ?? 0, video.CodecName,
             authoritative?.CaptureTime ?? probe.CaptureTime, authoritative?.EffectiveRotation ?? probe.EffectiveRotation,
             authoritative?.Latitude ?? probe.Latitude, authoritative?.Longitude ?? probe.Longitude,
-            authoritative is null ? probe.PrimaryAudio is not null : authoritative.AudioCodecs.Count > 0);
+            authoritative is null ? probe.PrimaryAudio is not null : authoritative.AudioCodecs.Count > 0,
+            probe.FormatTags);
     }
 
     private static async Task SaveProbeSnapshotAsync(IWorkStorage storage, CompressionJob job,

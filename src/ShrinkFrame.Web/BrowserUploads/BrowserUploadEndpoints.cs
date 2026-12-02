@@ -69,7 +69,8 @@ public static class BrowserUploadEndpoints
                 return ApiError(400, "upload.filename.required", "A display filename is required.");
             var result = await uploads.UploadAsync(BatchId.From(batchId), fileName,
                 context.Request.ContentType ?? "application/octet-stream", context.Request.ContentLength,
-                context.Request.Body, context.RequestAborted);
+                context.Request.Body, context.RequestAborted,
+                context.Request.Headers["X-ShrinkFrame-Image-Preset"].ToString());
             return result.ErrorCode switch
             {
                 "upload.file_too_large" => Results.Json(result, statusCode: StatusCodes.Status413PayloadTooLarge),

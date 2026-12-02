@@ -121,7 +121,9 @@ public sealed class ImmichPublicationService(IBatchRepository batches, ICompress
                 var assetId = check.ExistingAssetId;
                 if (assetId is null)
                 {
-                    var name = MediaPolicies.BuildOutputFileName(job.OriginalMetadata.FileName, job.EffectiveOptions.Suffix);
+                    var name = job.Kind == MediaKind.Image && job.ImageOptions is not null
+                        ? MediaPolicies.BuildImageOutputFileName(job.OriginalMetadata.FileName, job.ImageOptions, job.OriginalMetadata.VideoCodec)
+                        : MediaPolicies.BuildOutputFileName(job.OriginalMetadata.FileName, job.EffectiveOptions.Suffix);
                     var upload = new ImmichUploadRequest(checkpoint.ClientAttemptId, checksum, name,
                         job.OriginalMetadata.CaptureTime.Value, job.OriginalMetadata.FileModifiedTime ?? job.OriginalMetadata.CaptureTime.Value,
                         ct => storage.OpenReadAsync(job.OutputArtifact, ct));

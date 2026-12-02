@@ -52,6 +52,48 @@ public static class MediaPolicies
         var stem = dot > 0 ? sourceFileName[..dot] : sourceFileName;
         return $"{stem}{suffix}.mp4";
     }
+
+    public static string ImageOutputExtension(ImageTargetFormat format) => format switch
+    {
+        ImageTargetFormat.Jpeg => "jpg",
+        ImageTargetFormat.Png => "png",
+        ImageTargetFormat.WebP => "webp",
+        ImageTargetFormat.Gif => "gif",
+        ImageTargetFormat.Tiff => "tiff",
+        _ => null!,
+    };
+
+    public static string BuildImageOutputFileName(string sourceFileName, ImageProcessingOptions options, string sourceFormat)
+    {
+        if (string.IsNullOrWhiteSpace(sourceFileName) || sourceFileName.IndexOfAny(['/', '\\', ':']) >= 0 ||
+            sourceFileName.Any(char.IsControl) || sourceFileName is "." or "..")
+            throw new DomainException(DomainErrors.InvalidText, "Source filename must be a safe leaf name.");
+        _ = new ImageProcessingOptions(options.TargetFormat, options.Quality, options.MaximumResolution, options.Suffix);
+        var extension = options.TargetFormat == ImageTargetFormat.Keep
+            ? ExtensionFromFormat(sourceFormat)
+            : ImageOutputExtension(options.TargetFormat);
+        if (string.IsNullOrEmpty(extension)) throw new DomainException(DomainErrors.InvalidText, "The source image format is not supported for output naming.");
+        var dot = sourceFileName.LastIndexOf('.');
+        var stem = dot > 0 ? sourceFileName[..dot] : sourceFileName;
+        return $"{stem}{options.Suffix}.{extension}";
+    }
+
+    public static string ExtensionFromFormat(string format)
+    {
+        var normalized = (format ?? string.Empty).Trim().ToLowerInvariant();
+        return normalized switch
+        {
+            "jpeg" or "jpg" => "jpg",
+            "png" => "png",
+            "webp" => "webp",
+            "gif" => "gif",
+            "tiff" or "tif" => "tiff",
+            "bmp" => "bmp",
+            "avif" => "avif",
+            "heic" or "heif" => "heic",
+            _ => string.Empty,
+        };
+    }
 }
 
 public static class OutputValidationPolicy
@@ -87,7 +129,98 @@ public static class OutputValidationPolicy
             findings.Add(new("validation.metadata.location_lost", FindingSeverity.Warning, "Location metadata was not retained."));
         if (input.HasAudio && !output.HasAudio)
             findings.Add(new("validation.metadata.audio_lost", FindingSeverity.Warning, "The source audio stream was not retained."));
+        // Container-level tags that FFmpeg legitimately rewrites when remuxing to MP4.
+        var rewrittenTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "major_brand", "minor_version", "compatible_brands", "encoder", "lavf_version",
+        };
+        if (input.FormatTags is not null)
+        {
+            foreach (var pair in input.FormatTags)
+            {
+                if (rewrittenTags.Contains(pair.Key)) continue;
+                if (output.FormatTags is null || !output.FormatTags.TryGetValue(pair.Key, out var actual) ||
+                    !string.Equals(actual, pair.Value, StringComparison.Ordinal))
+                    findings.Add(new("validation.metadata.tag_lost", FindingSeverity.Warning,
+                        $"Container metadata '{pair.Key}' was not retained unchanged."));
+            }
+        }
         return findings;
+    }
+}
+
+public static class ImageOutputValidationPolicy
+{
+    public static IReadOnlyList<ValidationFinding> Validate(
+        ImageValidationSnapshot input, ImageValidationSnapshot output, ImageProcessingOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(output);
+        ArgumentNullException.ThrowIfNull(options);
+        var findings = new List<ValidationFinding>();
+        var expectedFormat = options.TargetFormat == ImageTargetFormat.Keep
+            ? input.Format
+            : options.TargetFormat.ToString().ToLowerInvariant() switch
+            {
+                "jpeg" => "jpeg",
+                "png" => "png",
+                "webp" => "webp",
+                "gif" => "gif",
+                "tiff" => "tiff",
+                _ => options.TargetFormat.ToString().ToLowerInvariant(),
+            };
+        var outputFormat = NormalizeFormat(output.Format);
+        if (!string.Equals(outputFormat, expectedFormat, StringComparison.OrdinalIgnoreCase))
+            findings.Add(new("validation.image.format", FindingSeverity.Blocking,
+                $"Output image format is {output.Format}, expected {expectedFormat}."));
+
+        var target = MediaPolicies.TargetDimensions(input.Width, input.Height, options.MaximumResolution);
+        if (output.Width <= 0 || output.Height <= 0 ||
+            output.Width > input.Width || output.Height > input.Height ||
+            output.Width > target.Width || output.Height > target.Height)
+            findings.Add(new("validation.image.dimensions", FindingSeverity.Blocking,
+                "Output dimensions are invalid, upscaled, or above the selected maximum."));
+
+        if (input.CaptureTime.HasValue && !output.CaptureTime.HasValue)
+            findings.Add(ValidationFinding.CaptureDateLost());
+        else if (input.CaptureTime.HasValue && output.CaptureTime != input.CaptureTime)
+            findings.Add(ValidationFinding.CaptureDateChanged());
+        if (input.Orientation != 0 && output.Orientation != input.Orientation)
+            findings.Add(ValidationFinding.RotationChanged());
+        if ((input.Latitude.HasValue || input.Longitude.HasValue) && (!output.Latitude.HasValue || !output.Longitude.HasValue))
+            findings.Add(new("validation.metadata.location_lost", FindingSeverity.Warning, "Location metadata was not retained."));
+
+        if (input.Properties is not null)
+        {
+            foreach (var pair in input.Properties)
+            {
+                if (output.Properties is null || !output.Properties.TryGetValue(pair.Key, out var actual) ||
+                    !string.Equals(actual, pair.Value, StringComparison.Ordinal))
+                    findings.Add(new("validation.image.metadata_lost", FindingSeverity.Warning,
+                        $"Image metadata '{pair.Key}' was not retained unchanged."));
+            }
+        }
+        if (input.Profiles is not null)
+        {
+            foreach (var profile in input.Profiles)
+            {
+                if (output.Profiles is null || !output.Profiles.Contains(profile, StringComparer.OrdinalIgnoreCase))
+                    findings.Add(new("validation.image.profile_lost", FindingSeverity.Warning,
+                        $"Embedded profile '{profile}' was not retained."));
+            }
+        }
+        return findings;
+    }
+
+    public static string NormalizeFormat(string format)
+    {
+        var normalized = (format ?? string.Empty).Trim().ToLowerInvariant();
+        return normalized switch
+        {
+            "jpg" => "jpeg",
+            "tif" => "tiff",
+            _ => normalized,
+        };
     }
 }
 

@@ -15,7 +15,8 @@ public sealed record MediaStreamInfo(
 public sealed record MediaProbeResult(
     string Container, TimeSpan Duration, DateTimeOffset? CaptureTime,
     double? Latitude, double? Longitude, int EffectiveRotation,
-    IReadOnlyList<MediaStreamInfo> Streams, string RawJson)
+    IReadOnlyList<MediaStreamInfo> Streams, string RawJson,
+    IReadOnlyDictionary<string, string>? FormatTags = null)
 {
     public MediaStreamInfo PrimaryVideo => Streams.Where(x => x.CodecType == "video" && !x.IsAttachedPicture)
         .OrderByDescending(x => x.IsDefault).First();
@@ -42,7 +43,8 @@ public interface IMediaCompressor
         IProgress<CompressionProgress>? progress = null, CancellationToken cancellationToken = default);
 }
 
-public sealed record MediaToolStatus(string FfmpegVersion, string FfprobeVersion, bool Available, string? Error);
+public sealed record MediaToolStatus(string FfmpegVersion, string FfprobeVersion, bool Available, string? Error,
+    string MagickVersion = "Unknown");
 
 public interface IMediaToolStatus
 {

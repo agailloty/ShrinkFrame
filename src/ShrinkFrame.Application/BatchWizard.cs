@@ -6,16 +6,18 @@ public sealed record BatchSelection(string SourceId, string FileName, long? Size
 public sealed record BatchJobView(JobId Id, string SourceId, string FileName, long? SizeBytes,
     PresetId PresetId, CompressionOptions EffectiveOptions, JobState State,
     IReadOnlyList<ValidationFinding> Findings, bool NotBeneficialPublicationOverride, bool HasOutput,
-    PublicationState PublicationState, string? PublishedAssetId);
+    PublicationState PublicationState, string? PublishedAssetId, MediaKind Kind = MediaKind.Video,
+    ImageProcessingOptions? ImageOptions = null);
 public sealed record BatchWizardView(BatchId Id, string Name, SourceKind SourceKind, ConnectionId? ConnectionId,
     BatchStatus Status, CompressionOptions DefaultOptions, bool CapacityAdmissionOverride,
     IReadOnlyList<BatchJobView> Jobs, CapacityAdmission Capacity);
 public sealed record BatchSettings(string Name, PresetId GlobalPresetId, CompressionOptions BatchOptions,
-    IReadOnlyDictionary<JobId, PresetId> PerVideoPresets);
+    IReadOnlyDictionary<JobId, PresetId> PerVideoPresets, PresetId? GlobalImagePresetId = null);
 
 public interface IBatchWizard
 {
     IReadOnlyList<BuiltInPreset> Presets { get; }
+    IReadOnlyList<BuiltInImagePreset> ImagePresets { get; }
     Task<BatchWizardView> CreateAsync(SourceKind sourceKind, ConnectionId? connectionId, string? name = null, CancellationToken token = default);
     Task<BatchWizardView?> GetAsync(BatchId id, CancellationToken token = default);
     Task<BatchWizardView> AddImmichSelectionAsync(BatchId id, IReadOnlyCollection<BatchSelection> selection, CancellationToken token = default);
@@ -27,7 +29,9 @@ public sealed class BatchWizard(IBatchRepository batches, ICompressionJobReposit
     IDiskCapacityService capacity, TimeProvider time) : IBatchWizard
 {
     private static readonly PresetId DefaultPreset = new("compact");
+    private static readonly PresetId DefaultImagePreset = new("image-optimized");
     public IReadOnlyList<BuiltInPreset> Presets => BuiltInPresets.All;
+    public IReadOnlyList<BuiltInImagePreset> ImagePresets => BuiltInImagePresets.All;
 
     public async Task<BatchWizardView> CreateAsync(SourceKind sourceKind, ConnectionId? connectionId, string? name = null, CancellationToken token = default)
     {
@@ -65,11 +69,21 @@ public sealed class BatchWizard(IBatchRepository batches, ICompressionJobReposit
     {
         var batch = await RequiredDraftAsync(id, token);
         _ = BuiltInPresets.Get(settings.GlobalPresetId);
+        var globalImagePresetId = settings.GlobalImagePresetId ?? DefaultImagePreset;
+        _ = BuiltInImagePresets.Get(globalImagePresetId);
         batch.Rename(settings.Name, time.GetUtcNow());
         batch.Configure(settings.BatchOptions, time.GetUtcNow());
-        foreach (var jobId in (await jobs.ListByBatchAsync(id, token)).Select(x => x.Value.Id))
+        foreach (var stored in await jobs.ListByBatchAsync(id, token))
         {
+            var jobId = stored.Value.Id;
             var presetId = settings.PerVideoPresets.GetValueOrDefault(jobId, settings.GlobalPresetId);
+            if (stored.Value.Kind == MediaKind.Image)
+            {
+                var imagePresetId = settings.PerVideoPresets.GetValueOrDefault(jobId, globalImagePresetId);
+                var selectedImage = BuiltInImagePresets.Get(imagePresetId);
+                await UpdateJobWithRetryAsync(jobId, job => job.SelectImageOptions(selectedImage.Id, selectedImage.Options, time.GetUtcNow()), token);
+                continue;
+            }
             var selected = BuiltInPresets.Get(presetId);
             var effective = presetId == settings.GlobalPresetId
                 ? settings.BatchOptions
@@ -138,7 +152,7 @@ public sealed class BatchWizard(IBatchRepository batches, ICompressionJobReposit
             x.Value.OriginalMetadata?.FileName ?? x.Value.Source.SourceId, x.Value.OriginalMetadata?.SizeBytes,
             x.Value.PresetId, x.Value.EffectiveOptions, x.Value.State, x.Value.Findings,
             x.Value.NotBeneficialPublicationOverride, x.Value.OutputArtifact is not null,
-            x.Value.PublicationState, x.Value.PublishedAssetId)).ToArray();
+            x.Value.PublicationState, x.Value.PublishedAssetId, x.Value.Kind, x.Value.ImageOptions)).ToArray();
         return new(batch.Id, batch.Name, batch.SourceKind, batch.ConnectionId, batch.Status,
             batch.DefaultOptions, batch.CapacityAdmissionOverride, views, capacity.Evaluate(SourceBytes(stored), batch.CapacityAdmissionOverride));
     }

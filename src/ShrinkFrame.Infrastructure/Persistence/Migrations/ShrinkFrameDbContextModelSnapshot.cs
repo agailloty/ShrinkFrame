@@ -232,9 +232,17 @@ namespace ShrinkFrame.Infrastructure.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ImageOptionsJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("MaximumResolution")
                         .IsRequired()
                         .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MediaKind")
+                        .IsRequired()
+                        .HasMaxLength(16)
                         .HasColumnType("TEXT");
 
                     b.Property<long?>("MetadataCaptureTime")

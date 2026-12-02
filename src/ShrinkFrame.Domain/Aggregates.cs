@@ -148,13 +148,21 @@ public sealed class CompressionJob
         [JobState.Interrupted] = [JobState.Acquiring, JobState.Queued],
     };
     private readonly List<ValidationFinding> findings = [];
-    public CompressionJob(JobId id, BatchId batchId, VideoSourceRef source, PresetId presetId, CompressionOptions effectiveOptions, DateTimeOffset now)
-        => (Id, BatchId, Source, PresetId, EffectiveOptions, CreatedAt, UpdatedAt) = (id, batchId, source, presetId, effectiveOptions with { }, now, now);
+    public CompressionJob(JobId id, BatchId batchId, VideoSourceRef source, PresetId presetId, CompressionOptions effectiveOptions, DateTimeOffset now,
+        MediaKind kind = MediaKind.Video, ImageProcessingOptions? imageOptions = null)
+    {
+        if (kind == MediaKind.Image && imageOptions is null)
+            throw new DomainException(DomainErrors.InvalidText, "Image jobs require image processing options.");
+        (Id, BatchId, Source, PresetId, EffectiveOptions, CreatedAt, UpdatedAt) = (id, batchId, source, presetId, effectiveOptions with { }, now, now);
+        Kind = kind; ImageOptions = imageOptions is null ? null : imageOptions with { };
+    }
     public JobId Id { get; }
     public BatchId BatchId { get; }
     public VideoSourceRef Source { get; }
+    public MediaKind Kind { get; }
     public PresetId PresetId { get; private set; }
     public CompressionOptions EffectiveOptions { get; private set; }
+    public ImageProcessingOptions? ImageOptions { get; private set; }
     public JobState State { get; private set; }
     public PublicationState PublicationState { get; private set; }
     public bool NotBeneficialPublicationOverride { get; private set; }
@@ -172,7 +180,16 @@ public sealed class CompressionJob
     {
         if (State is not (JobState.Draft or JobState.Probing))
             throw new DomainException(DomainErrors.InvalidJobTransition, "Options cannot change after confirmation.");
+        if (Kind == MediaKind.Image) throw new DomainException(DomainErrors.InvalidJobTransition, "Image jobs use image options.");
         PresetId = presetId; EffectiveOptions = effectiveOptions with { }; UpdatedAt = now;
+    }
+
+    public void SelectImageOptions(PresetId presetId, ImageProcessingOptions imageOptions, DateTimeOffset now)
+    {
+        if (State is not (JobState.Draft or JobState.Probing))
+            throw new DomainException(DomainErrors.InvalidJobTransition, "Options cannot change after confirmation.");
+        if (Kind != MediaKind.Image) throw new DomainException(DomainErrors.InvalidJobTransition, "Only image jobs use image options.");
+        PresetId = presetId; ImageOptions = imageOptions with { }; UpdatedAt = now;
     }
 
     public void TransitionTo(JobState target, DateTimeOffset now)
@@ -265,7 +282,8 @@ public sealed class CompressionJob
         PresetId presetId, CompressionOptions effectiveOptions, JobState state,
         PublicationState publicationState, bool publicationOverride, string? publishedAssetId,
         VideoMetadata? originalMetadata, ArtifactRef? sourceArtifact, ArtifactRef? outputArtifact,
-        DateTimeOffset createdAt, DateTimeOffset updatedAt, IEnumerable<ValidationFinding> restoredFindings)
+        DateTimeOffset createdAt, DateTimeOffset updatedAt, IEnumerable<ValidationFinding> restoredFindings,
+        MediaKind kind = MediaKind.Video, ImageProcessingOptions? imageOptions = null)
     {
         if (!Enum.IsDefined(state) || !Enum.IsDefined(publicationState))
             throw new DomainException(DomainErrors.InvalidJobTransition, "Persisted job state is invalid.");
@@ -280,7 +298,7 @@ public sealed class CompressionJob
         if (publicationOverride && state != JobState.NotBeneficial)
             throw new DomainException(DomainErrors.InvalidPublicationTransition, "Persisted publication override is invalid.");
 
-        var job = new CompressionJob(id, batchId, source, presetId, effectiveOptions, createdAt)
+        var job = new CompressionJob(id, batchId, source, presetId, effectiveOptions, createdAt, kind, imageOptions)
         {
             State = state,
             PublicationState = publicationState,

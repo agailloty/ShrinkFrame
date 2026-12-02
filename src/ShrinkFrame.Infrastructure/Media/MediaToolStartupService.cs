@@ -12,12 +12,12 @@ public sealed class MediaToolStatusProvider : IMediaToolStatus
 public sealed class MediaToolStartupService(MediaToolOptions options, MediaToolStatusProvider status,
     ILogger<MediaToolStartupService> logger) : IHostedService
 {
-    private static readonly Action<ILogger, string, string, Exception?> LogAvailable = LoggerMessage.Define<string, string>(
+    private static readonly Action<ILogger, string, string, string, Exception?> LogAvailable = LoggerMessage.Define<string, string, string>(
         LogLevel.Information, new EventId(1201, "MediaToolsAvailable"),
-        "Media tools available: {FfmpegVersion}; {FfprobeVersion}");
+        "Media tools available: {FfmpegVersion}; {FfprobeVersion}; {MagickVersion}");
     private static readonly Action<ILogger, Exception?> LogUnavailable = LoggerMessage.Define(
         LogLevel.Critical, new EventId(1202, "MediaToolsUnavailable"),
-        "Required FFmpeg tools are unavailable.");
+        "Required media tools are unavailable.");
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -25,12 +25,13 @@ public sealed class MediaToolStartupService(MediaToolOptions options, MediaToolS
         {
             var ffmpeg = await VersionAsync(options.FfmpegPath, cancellationToken);
             var ffprobe = await VersionAsync(options.FfprobePath, cancellationToken);
-            status.Current = new(ffmpeg, ffprobe, true, null);
-            LogAvailable(logger, ffmpeg, ffprobe, null);
+            var magick = await VersionAsync(options.MagickPath, cancellationToken);
+            status.Current = new(ffmpeg, ffprobe, true, null, magick);
+            LogAvailable(logger, ffmpeg, ffprobe, magick, null);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            status.Current = new("Unavailable", "Unavailable", false, exception.Message);
+            status.Current = new("Unavailable", "Unavailable", false, exception.Message, "Unavailable");
             LogUnavailable(logger, exception);
         }
     }

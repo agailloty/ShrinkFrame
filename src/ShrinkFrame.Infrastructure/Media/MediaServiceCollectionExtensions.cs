@@ -11,8 +11,11 @@ public static class MediaServiceCollectionExtensions
         options.Validate();
         services.AddSingleton(options);
         services.AddSingleton<FfmpegArgumentBuilder>();
+        services.AddSingleton<MagickArgumentBuilder>();
         services.AddSingleton<IMediaProbe, FfprobeMediaProbe>();
         services.AddSingleton<IMediaCompressor, FfmpegMediaCompressor>();
+        services.AddSingleton<IImageProbe, MagickImageProbe>();
+        services.AddSingleton<IImageProcessor, MagickImageProcessor>();
         services.AddSingleton<MediaToolStatusProvider>();
         services.AddSingleton<IMediaToolStatus>(provider => provider.GetRequiredService<MediaToolStatusProvider>());
         services.AddHostedService<MediaToolStartupService>();
