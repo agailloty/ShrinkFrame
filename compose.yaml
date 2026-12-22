@@ -23,6 +23,8 @@ services:
       Worker__ShutdownTimeoutSeconds: "30"
       MediaTools__FfmpegPath: /usr/bin/ffmpeg
       MediaTools__FfprobePath: /usr/bin/ffprobe
+      MediaTools__MagickPath: /usr/local/bin/magick
+      MediaTools__IdentifyPath: /usr/local/bin/identify
     volumes:
       - shrinkframe-data:/data
     healthcheck:

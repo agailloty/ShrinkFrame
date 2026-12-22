@@ -1,8 +1,5 @@
-using System.Net;
-using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using ShrinkFrame.Application;
@@ -84,16 +81,28 @@ public sealed class ImmichConnectionManager(
                     "The saved API key cannot be decrypted. Restore the persisted Data Protection key ring or replace the API key.", exception);
             }
 
-            using var client = new ImmichProbeClient(stored.Connection.BaseUrl, stored.Connection.AllowInvalidCertificate, options);
-            await client.PingAsync(cancellationToken);
-            var version = await client.VersionAsync(cancellationToken);
-            var key = await client.CurrentKeyAsync(apiKey, cancellationToken);
-            var versionText = $"{version.Major}.{version.Minor}.{version.Patch}";
-            var compatibility = version.Major == 3 && version.Minor == 1 ? CompatibilityResult.Compatible
-                : version.Major == 3 ? CompatibilityResult.Warning : CompatibilityResult.Incompatible;
-            var permissions = key.Permissions.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-            stored.Connection.RecordTest(timeProvider.GetUtcNow(), versionText, compatibility, null,
-                key.Id, key.Name, string.Join(',', permissions));
+            // First, detect the server version without authentication to select the right adapter.
+            using (var probeAdapter = ImmichApiAdapterFactory.Create(3, stored.Connection.BaseUrl,
+                stored.Connection.AllowInvalidCertificate, options))
+            {
+                // We need to get the version first. Use a temporary v3 adapter just for version detection.
+                // If the server is v4, the version endpoint should still work.
+                var versionInfo = await probeAdapter.GetVersionAsync(cancellationToken);
+                var detectedMajor = versionInfo.Major;
+
+                // Create the appropriate adapter for the detected version.
+                using var adapter = ImmichApiAdapterFactory.Create(detectedMajor, stored.Connection.BaseUrl,
+                    stored.Connection.AllowInvalidCertificate, options);
+
+                await adapter.PingAsync(cancellationToken);
+                var key = await adapter.GetCurrentApiKeyAsync(apiKey, cancellationToken);
+                var versionText = $"{versionInfo.Major}.{versionInfo.Minor}.{versionInfo.Patch}";
+                var compatibility = detectedMajor is 3 or 4 ? CompatibilityResult.Compatible
+                    : CompatibilityResult.Incompatible;
+                var permissions = key.Permissions.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+                stored.Connection.RecordTest(timeProvider.GetUtcNow(), versionText, compatibility, null,
+                    key.Id, key.Name, string.Join(',', permissions));
+            }
         }
         catch (ImmichConnectionException exception) when (exception.Code != "connection.api_key.unavailable")
         {
@@ -166,91 +175,6 @@ public sealed class ImmichConnectionManager(
             connection.LastTestKeyId, connection.LastTestKeyName, permissions,
             new(coreSourceMissing.Length == 0, publishMissing.Length == 0, sourceMissing, publishMissing), code, message);
     }
-}
-
-internal sealed class ImmichProbeClient : IDisposable
-{
-    private readonly Uri origin;
-    private readonly HttpClient client;
-    private readonly ImmichConnectionOptions options;
-    public ImmichProbeClient(Uri origin, bool allowInvalidCertificate, ImmichConnectionOptions options)
-    {
-        this.origin = origin; this.options = options;
-        var handler = new HttpClientHandler { AllowAutoRedirect = false };
-        if (allowInvalidCertificate)
-            handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
-        client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds) };
-    }
-
-    public async Task PingAsync(CancellationToken cancellationToken)
-    {
-        using var document = await GetJsonAsync("api/server/ping", null, cancellationToken);
-        if (!document.RootElement.TryGetProperty("res", out var result) || result.ValueKind != JsonValueKind.String)
-            throw new ImmichConnectionException("connection.contract.invalid", "Immich ping returned an unexpected response.");
-    }
-
-    public async Task<ServerVersion> VersionAsync(CancellationToken cancellationToken)
-    {
-        using var document = await GetJsonAsync("api/server/version", null, cancellationToken);
-        try { return new(document.RootElement.GetProperty("major").GetInt32(), document.RootElement.GetProperty("minor").GetInt32(), document.RootElement.GetProperty("patch").GetInt32()); }
-        catch (Exception exception) when (exception is KeyNotFoundException or InvalidOperationException or FormatException)
-        { throw new ImmichConnectionException("connection.contract.invalid", "Immich version returned an unexpected response.", exception); }
-    }
-
-    public async Task<CurrentKey> CurrentKeyAsync(string apiKey, CancellationToken cancellationToken)
-    {
-        using var document = await GetJsonAsync("api/api-keys/me", apiKey, cancellationToken);
-        try
-        {
-            return new(document.RootElement.GetProperty("id").GetString() ?? "",
-                document.RootElement.GetProperty("name").GetString() ?? "",
-                document.RootElement.GetProperty("permissions").EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length != 0).ToArray());
-        }
-        catch (Exception exception) when (exception is KeyNotFoundException or InvalidOperationException)
-        { throw new ImmichConnectionException("connection.contract.invalid", "Current API key returned an unexpected response.", exception); }
-    }
-
-    private async Task<JsonDocument> GetJsonAsync(string path, string? apiKey, CancellationToken cancellationToken)
-    {
-        var uri = new Uri(origin, path);
-        for (var redirect = 0; redirect <= 3; redirect++)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-            if (apiKey is not null) request.Headers.TryAddWithoutValidation("x-api-key", apiKey);
-            HttpResponseMessage response;
-            try { response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken); }
-            catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
-            { throw new ImmichConnectionException("connection.timeout", "The Immich request timed out.", exception); }
-            catch (HttpRequestException exception)
-            { throw new ImmichConnectionException("connection.unreachable", "The Immich server could not be reached. Check the URL and certificate setting.", exception); }
-            using (response)
-            {
-                if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is not null)
-                {
-                    var next = response.Headers.Location.IsAbsoluteUri ? response.Headers.Location : new Uri(uri, response.Headers.Location);
-                    if (!SameOrigin(origin, next)) throw new ImmichConnectionException("connection.redirect_origin", "Immich redirected the request to a different origin.");
-                    uri = next; continue;
-                }
-                if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                    throw new ImmichConnectionException("connection.api_key.rejected", "Immich rejected the saved API key.");
-                if (!response.IsSuccessStatusCode)
-                    throw new ImmichConnectionException("connection.http_error", $"Immich returned HTTP {(int)response.StatusCode}.");
-                var length = response.Content.Headers.ContentLength;
-                if (length > options.MaximumResponseBytes) throw new ImmichConnectionException("connection.response_too_large", "Immich returned an unexpectedly large response.");
-                await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-                using var limited = new LimitedReadStream(stream, options.MaximumResponseBytes);
-                try { return await JsonDocument.ParseAsync(limited, cancellationToken: cancellationToken); }
-                catch (JsonException exception) { throw new ImmichConnectionException("connection.contract.invalid", "Immich returned invalid JSON.", exception); }
-            }
-        }
-        throw new ImmichConnectionException("connection.redirect_limit", "Immich returned too many redirects.");
-    }
-
-    private static bool SameOrigin(Uri left, Uri right) => left.Scheme == right.Scheme && left.IdnHost == right.IdnHost && left.Port == right.Port;
-    public void Dispose() => client.Dispose();
-    internal sealed record ServerVersion(int Major, int Minor, int Patch);
-    internal sealed record CurrentKey(string Id, string Name, IReadOnlyList<string> Permissions);
 }
 
 internal sealed class LimitedReadStream(Stream inner, long maximum) : Stream

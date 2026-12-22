@@ -190,7 +190,10 @@ public sealed class LocalWorkStorage : IWorkStorage, IWorkStorageStartupValidato
         var segments = key.Split('/');
         if (segments.Length == 0 || segments.Any(segment => segment.Length == 0 || segment is "." or ".." ||
             segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)) throw InvalidKey();
-        var path = Path.GetFullPath(Path.Combine(root, Path.Combine(segments)));
+        var allParts = new string[segments.Length + 1];
+        allParts[0] = root;
+        segments.CopyTo(allParts, 1);
+        var path = Path.GetFullPath(Path.Combine(allParts));
         if (!path.StartsWith(rootPrefix, PathComparison)) throw InvalidKey();
         EnsureNoLinks(path, allowMissingLeaf);
         return path;
