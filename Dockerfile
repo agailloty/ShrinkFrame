@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM mcr.microsoft.com/dotnet/sdk:11.0.101-noble AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:d50f6bd1a60bcc7a16eb0ea542e5663a7ddba5308a35f106c53e5c4465873831 AS build
 WORKDIR /src
 
 COPY Directory.Build.props Directory.Packages.props global.json ShrinkFrame.sln ./
@@ -24,18 +24,20 @@ RUN dotnet publish src/ShrinkFrame.Web/ShrinkFrame.Web.csproj \
     --output /app/publish \
     /p:UseAppHost=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:11.0-noble AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:7307feb1b08419ff3d001b9f0280fbc090f5ec31f8de3caddac5b460e9e284a9 AS runtime
 
-# Ubuntu Noble archive packages. The exact versions are intentionally fail-closed.
-# Noble ships ImageMagick 6 (convert/identify). We create a `magick` symlink to `convert`
-# for consistent CLI behavior across the application.
-ARG FFMPEG_VERSION=7:6.1.1-3ubuntu5
-ARG IMAGEMAGICK_VERSION=8:6.9.11.60+dfsg-1.3ubuntu0.22.04.5
+# Ubuntu 26.04 (resolute) packages. The MCR runtime provides apt and a shell for media-tool installation.
+# ImageMagick 7 binaries are exposed under the names used by the application and CI.
+ARG FFMPEG_VERSION=7:8.0.1-3ubuntu2
+ARG IMAGEMAGICK_VERSION=8:7.1.2.18+dfsg1-1
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
         "ffmpeg=${FFMPEG_VERSION}" \
-        "imagemagick=${IMAGEMAGICK_VERSION}" \
-    && ln -sf /usr/bin/convert /usr/local/bin/magick \
+        "imagemagick-7.q16=${IMAGEMAGICK_VERSION}" \
+    && install -d /usr/local/bin \
+    && ln -sf /usr/bin/magick-im7.q16 /usr/local/bin/magick \
+    && ln -sf /usr/bin/identify-im7.q16 /usr/bin/identify \
+    && ln -sf /usr/bin/convert-im7.q16 /usr/bin/convert \
     && ffmpeg -hide_banner -version \
     && ffprobe -hide_banner -version \
     && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q 'libx264' \
@@ -55,7 +57,7 @@ ENV ASPNETCORE_HTTP_PORTS=8080 \
 EXPOSE 8080
 VOLUME ["/data"]
 
-# The official image's app user is UID 1654. dotnet remains PID 1 and receives
+# The MCR image's non-root app user is UID/GID 1654. dotnet remains PID 1 and receives
 # SIGTERM directly; ShrinkFrame kills/awaits its own FFmpeg process trees.
 USER 1654:1654
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
