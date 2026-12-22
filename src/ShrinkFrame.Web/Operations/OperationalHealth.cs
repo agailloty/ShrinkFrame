@@ -68,18 +68,18 @@ public static class OperationalHealthEndpoints
 {
     public static IEndpointRouteBuilder MapOperationalHealth(this IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet("/health/live", () => Results.Ok(new { status = "Healthy" }));
+        endpoints.MapGet("/health/live", () => Results.Ok(new { status = "Healthy" })).AllowAnonymous();
         endpoints.MapGet("/health/ready", async (OperationalHealthService health, CancellationToken token) =>
         {
             var report = await health.CheckAsync(token);
             return report.Status == "Unhealthy" ? Results.Json(report, statusCode: 503) : Results.Json(report);
-        });
+        }).AllowAnonymous();
         endpoints.MapGet("/health/details", async (OperationalHealthService health, CancellationToken token) =>
         {
             var report = await health.CheckAsync(token);
             return report.Status == "Unhealthy" ? Results.Json(report, statusCode: 503) : Results.Json(report);
-        });
-        endpoints.MapGet("/health", () => Results.Redirect("/health/ready"));
+        }).AllowAnonymous();
+        endpoints.MapGet("/health", () => Results.Redirect("/health/ready")).AllowAnonymous();
         return endpoints;
     }
 }

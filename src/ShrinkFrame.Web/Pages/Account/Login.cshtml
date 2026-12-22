@@ -1,0 +1,41 @@
+@page
+@model ShrinkFrame.Web.Pages.Account.LoginModel
+@{
+    Layout = null;
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sign in - ShrinkFrame</title>
+    <link rel="stylesheet" href="/lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+    <main class="container py-5">
+        <div class="row justify-content-center">
+            <div class="col-md-6 col-lg-4">
+                <section class="card card-body mt-5" aria-labelledby="login-title">
+                    <h1 id="login-title" class="h3">Sign in</h1>
+                    <p class="text-muted">Enter the password configured for this ShrinkFrame instance.</p>
+                    @if (Model.Error is not null)
+                    {
+                        <div class="alert alert-danger" role="alert">@Model.Error</div>
+                    }
+                    <form method="post">
+                        @Html.AntiForgeryToken()
+                        <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
+                        <div class="mb-3">
+                            <label class="form-label" for="password">Password</label>
+                            <input class="form-control" type="password" id="password" name="password"
+                                   autocomplete="current-password" required autofocus />
+                        </div>
+                        <button class="btn btn-primary w-100" type="submit">Sign in</button>
+                    </form>
+                </section>
+            </div>
+        </div>
+    </main>
+</body>
+</html>

@@ -12,6 +12,7 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_HTTP_PORTS: "8080"
       AllowedHosts: "${SHRINKFRAME_ALLOWED_HOSTS:-localhost;127.0.0.1}"
+      PasswordAuthentication__Password: "${SHRINKFRAME_PASSWORD:-}"
       BrowserUploads__AllowedOrigins__0: "${SHRINKFRAME_ORIGIN:-http://localhost:5080}"
       ConnectionStrings__ShrinkFrame: "Data Source=/data/shrinkframe.db;Default Timeout=5;Pooling=True"
       DataProtection__KeyRingPath: /data/keys

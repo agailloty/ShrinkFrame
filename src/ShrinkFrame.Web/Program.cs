@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using ShrinkFrame.Web.Components;
 using ShrinkFrame.Web.Configuration;
@@ -21,6 +22,30 @@ builder.Logging.AddJsonConsole();
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 builder.Services.AddLocalization();
+builder.Services.AddRazorPages();
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(options =>
+    {
+        options.Cookie.Name = "ShrinkFrame.Auth";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Strict;
+        options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+        options.LoginPath = "/account/login";
+        options.ExpireTimeSpan = TimeSpan.FromHours(12);
+        options.SlidingExpiration = true;
+        options.Events.OnRedirectToLogin = context =>
+        {
+            if (context.Request.Path.StartsWithSegments("/api") ||
+                context.Request.Path.StartsWithSegments("/_blazor"))
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return Task.CompletedTask;
+            }
+            context.Response.Redirect(context.RedirectUri);
+            return Task.CompletedTask;
+        };
+    });
+builder.Services.AddAuthorization(options => options.FallbackPolicy = options.DefaultPolicy);
 builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(
         builder.Configuration.GetValue<string>("DataProtection:KeyRingPath")
@@ -33,6 +58,11 @@ builder.Services.AddOptions<StorageOptions>()
 builder.Services.AddOptions<WorkerOptions>()
     .BindConfiguration(WorkerOptions.SectionName)
     .ValidateDataAnnotations()
+    .ValidateOnStart();
+builder.Services.AddOptions<PasswordAuthenticationOptions>()
+    .BindConfiguration(PasswordAuthenticationOptions.SectionName)
+    .Validate(options => !string.IsNullOrWhiteSpace(options.Password),
+        "PasswordAuthentication:Password is required. Set SHRINKFRAME_PASSWORD in the Docker Compose environment.")
     .ValidateOnStart();
 builder.Services.Configure<HostOptions>(options =>
     options.ShutdownTimeout = TimeSpan.FromSeconds(
@@ -91,10 +121,13 @@ app.UseRequestLocalization(new RequestLocalizationOptions
     SupportedUICultures = supportedCultures,
 });
 
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseAntiforgery();
 
-app.MapStaticAssets();
+app.MapStaticAssets().AllowAnonymous();
 app.MapOperationalHealth();
+app.MapRazorPages();
 app.MapBrowserUploads();
 app.MapImmichBrowser();
 app.MapResultDownloads();
