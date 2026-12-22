@@ -2,11 +2,19 @@
 
 ## Trust model
 
-Version 1.0 has no authentication and must be deployed only on a trusted LAN or Tailscale network. Anyone who can reach it can consume CPU/disk and publish assets through configured Immich connections. The UI and README must display this limitation. Public exposure is unsupported.
+Version 1.0 uses one operator password, without user accounts, roles, or permissions. All application pages,
+Blazor circuits, and `/api` endpoints require authentication; the sign-in/error pages, static assets, and health
+endpoints are the only anonymous application resources. The service must still be deployed only on a trusted LAN or
+Tailscale network because password authentication does not make public Internet exposure safe. Public exposure is
+unsupported.
 
 ## Secrets
 
 - Encrypt Immich API keys with ASP.NET Core Data Protection.
+- Read the operator password from `PasswordAuthentication:Password`, populated by Compose from the ignored
+  `SHRINKFRAME_PASSWORD` entry in `.env`. Never commit, log, or return the password.
+- Use the `ShrinkFrame.Auth` cookie with HttpOnly, SameSite=Strict, a 12-hour sliding expiration, and Secure
+  matching the request scheme. Terminate HTTPS at the documented reverse proxy for deployments beyond loopback.
 - Persist the Data Protection key ring under `/data/keys` with restrictive permissions.
 - Return only `hasApiKey` and replacement status to the browser; never return encrypted payloads or recognizable key fragments.
 - Redact `x-api-key` and multipart bodies from logs.
@@ -23,7 +31,7 @@ Version 1.0 has no authentication and must be deployed only on a trusted LAN or 
 - Enforce configured upload limits in Kestrel/endpoints and stream bodies.
 - Validate MIME by probing content, not extension or browser header.
 - Apply antiforgery protections to browser-initiated state changes where supported by the selected endpoint style.
-- Use same-site cookies/circuit defaults even without authentication.
+- Use same-site cookies and circuit defaults; the authentication cookie uses SameSite=Strict.
 - Protect against CSRF-style LAN attacks by validating Origin/Host for mutating browser requests and documenting allowed hosts.
 - Set security headers appropriate to a self-hosted Blazor application.
 

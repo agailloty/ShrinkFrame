@@ -1,5 +1,12 @@
 # User experience
 
+## Authentication
+
+Application pages and `/api` endpoints require the single configured operator password, except for the sign-in
+and error pages. `/account/login` provides the password form with antiforgery protection; the authentication
+cookie is HttpOnly and SameSite=Strict. Health endpoints and static assets remain anonymous so container health
+checks and the sign-in page can load.
+
 ## Navigation
 
 - Dashboard

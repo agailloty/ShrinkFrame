@@ -5,7 +5,7 @@ Status: accepted for version 1.0. Change a decision only through a dated entry i
 ## Product
 
 - Name: ShrinkFrame.
-- One user on LAN/Tailscale; no ShrinkFrame authentication.
+- One user on LAN/Tailscale; single-password ShrinkFrame authentication without accounts or roles.
 - English UI, localization-ready.
 - Dashboard home with recent work and New Batch action.
 - Persistent, named batches; generated source/date name is editable.
@@ -31,7 +31,7 @@ Status: accepted for version 1.0. Change a decision only through a dated entry i
 
 ## Runtime and persistence
 
-- Stable .NET 10 LTS; Blazor Web App, global Interactive Server.
+- Stable .NET 11; Blazor Web App, global Interactive Server.
 - Bootstrap and native Blazor components.
 - Modular monolith and one Docker container/process.
 - SQLite behind repositories; migration path to PostgreSQL.
@@ -48,11 +48,13 @@ Status: accepted for version 1.0. Change a decision only through a dated entry i
 ## Security and operations
 
 - HTTP only in version 1.0; document reverse-proxy HTTPS.
+- Single-password cookie authentication; health checks and static assets remain anonymous.
+- The displayed application version is the `SHRINKFRAME_VERSION` value injected at container build time.
 - API keys encrypted with ASP.NET Core Data Protection; persisted key ring.
 - Saved keys cannot be displayed, only replaced.
 - Invalid certificates rejected by default; explicit per-connection override.
 - Dedicated streaming HTTP endpoints for large files.
-- FFmpeg bundled from a version-pinned Ubuntu Noble package; non-root container using the official image `app` user (UID 1654), with host volume ownership documented. Arbitrary runtime UID/GID remapping is deferred.
+- FFmpeg and ImageMagick bundled from version-pinned Ubuntu 26.04 (resolute) packages in the digest-pinned MCR ASP.NET Core `11.0` runtime; non-root container using the official image `app` user (UID/GID 1654), with host volume ownership documented.
 - Structured console logs plus per-job summary.
 - HTTP health check and detailed UI state.
 - MIT license and GitHub Actions for build, domain tests, and Docker build.

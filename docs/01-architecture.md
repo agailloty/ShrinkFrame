@@ -4,7 +4,7 @@
 
 ShrinkFrame is a modular monolith. One ASP.NET Core process hosts:
 
-- the Blazor Web App;
+- the Blazor Web App and its password sign-in Razor Page;
 - HTTP endpoints for streaming uploads, downloads, thumbnails, and health;
 - application use cases;
 - a queued `BackgroundService` worker;

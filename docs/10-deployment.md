@@ -2,18 +2,17 @@
 
 ## Container topology
 
-> **No authentication / LAN only:** anyone who can reach ShrinkFrame can upload data, consume CPU and
-> disk, and publish through every configured Immich connection. Bind and firewall it to a trusted LAN or
-> Tailscale network. Direct public Internet exposure is unsupported.
+> **Password required / LAN only:** set a unique `SHRINKFRAME_PASSWORD` in the ignored `.env` file before startup.
+> The application refuses to start without it. Bind and firewall ShrinkFrame to a trusted LAN or Tailscale network;
+> direct public Internet exposure remains unsupported.
 
-The version 1.0 Docker Compose defines one ShrinkFrame service using the immutable full image reference
-`ghcr.io/agailloty/shrinkframe:v1.0.0`, one persistent named volume mounted at `/data`, HTTP exposure, restart
-policy, and health check. It pulls the published release rather than building a local image. No reverse proxy
-is bundled.
+The Docker Compose file defines one ShrinkFrame service using its configured immutable full image reference,
+one persistent named volume mounted at `/data`, HTTP exposure, restart policy, and health check. It pulls the
+published release rather than building a local image. No reverse proxy is bundled.
 
 The final runtime image:
 
-- uses a pinned ASP.NET Core 10 runtime base;
+- uses a pinned ASP.NET Core 11 MCR runtime base;
 - includes pinned ffmpeg/ffprobe versions;
 - runs non-root;
 - supports a documented host UID/GID volume-permission strategy;
@@ -23,30 +22,31 @@ The final runtime image:
 
 ## Audited image and FFmpeg policy
 
-Audit date: 2026-08-10.
+Audit date: 2026-12-22.
 
-.NET 10 official Linux container tags use Ubuntu 24.04 (`noble`); Microsoft explicitly does not publish Debian images for .NET 10. Use matching Ubuntu-based stages, not the unqualified moving tags:
+The build and runtime stages use these public MCR images, pinned by multi-architecture index digest so the same
+Dockerfile resolves identically on GitHub Actions:
 
-- build stage: `mcr.microsoft.com/dotnet/sdk:10.0.302-noble`;
-- runtime stage: `mcr.microsoft.com/dotnet/aspnet:10.0.10-noble`;
-- record and pin each multi-architecture manifest digest in the Dockerfile at Prompt 15, after Docker Engine is available to resolve the registry manifests;
-- update SDK/runtime servicing versions together through a reviewed dependency update, rerun the full build/media smoke tests, and never select a preview tag.
+- SDK: `mcr.microsoft.com/dotnet/sdk:11.0@sha256:d50f6bd1a60bcc7a16eb0ea542e5663a7ddba5308a35f106c53e5c4465873831`;
+- runtime: `mcr.microsoft.com/dotnet/aspnet:11.0@sha256:7307feb1b08419ff3d001b9f0280fbc090f5ec31f8de3caddac5b460e9e284a9`.
 
-The Noble archive provides `ffmpeg` and `ffprobe` together in package `ffmpeg` version `7:6.1.1-3ubuntu5`, including `libx264` and `libx265` support through its packaged dependencies. Prompt 15 must install that exact Debian package version (`apt-get install ffmpeg=7:6.1.1-3ubuntu5`), verify `ffmpeg -version`, `ffprobe -version`, and both encoders, then clean apt lists. If that exact version is no longer resolvable, do not silently float: update this policy and the implementation log to a reviewed Noble security/update version and repeat media compatibility tests.
+The runtime is Ubuntu 26.04 (resolute), includes `apt` and bash, and provides the non-root `app` user (UID/GID 1654).
 
-The official non-chiseled Noble runtime is required because FFmpeg is installed with apt. The finished
-application runs as the image's non-root `app` user (UID/GID 1654). The image creates `/data`, `/data/keys`,
-and `/data/work` with that ownership. Docker initializes a new named volume from those directory attributes.
-For a bind mount, the operator must create the host directory and `chown 1654:1654` it before startup.
-Arbitrary runtime UID/GID remapping is deferred because it conflicts with a strictly non-root startup unless
-an entrypoint briefly runs privileged.
+Ubuntu 26.04 provides the following fail-closed package versions:
 
-The Dockerfile pins the multi-architecture manifests resolved on 2026-08-10:
+- `ffmpeg=7:8.0.1-3ubuntu2`, including `ffprobe`, `libx264`, and `libx265`;
+- `imagemagick-7.q16=8:7.1.2.18+dfsg1-1`, including the WebP coder.
 
-- SDK `10.0.302-noble`: `sha256:72dd743782f2ae7e5476fd64f6a460045e3998dc862218b80e6944cba79a01b0`;
-- ASP.NET `10.0.10-noble`: `sha256:f1126d438ccc359f51cc6d4701a8deae513856cf10f5fe645d29ea6403dcac6b`.
+The Dockerfile verifies FFmpeg/ffprobe versions, both encoders, ImageMagick versions, and WebP support during
+the build, then removes apt lists. The MCR runtime is retained because FFmpeg and ImageMagick are installed with
+`apt` and the healthcheck uses bash. `/data`, `/data/keys`, and `/data/work` are owned by `1654:1654`. For a bind
+mount, create the host directory and `chown 1654:1654` it before startup.
 
-Primary references accessed 2026-08-10: <https://github.com/dotnet/dotnet-docker/issues/6860>, <https://github.com/dotnet/dotnet-docker/blob/main/README.sdk.md>, <https://github.com/dotnet/dotnet-docker/blob/main/README.aspnet.md>, and <https://packages.ubuntu.com/noble/ffmpeg>.
+References accessed 2026-12-22:
+
+- .NET container images: <https://github.com/dotnet/dotnet-docker>
+- Ubuntu FFmpeg package: <https://packages.ubuntu.com/resolute/ffmpeg>
+- Ubuntu ImageMagick package: <https://packages.ubuntu.com/resolute/imagemagick>
 
 ## Configuration
 
@@ -65,14 +65,30 @@ Worker__ShutdownTimeoutSeconds=30
 AllowedHosts=localhost;127.0.0.1
 ```
 
+`PasswordAuthentication__Password` is populated by Compose from `SHRINKFRAME_PASSWORD`; it intentionally has no
+checked-in value. The application validates that it is non-empty and non-whitespace at startup.
+
 Do not configure Immich API keys through ordinary checked-in Compose values. Connections are added in the UI and encrypted using the persisted Data Protection key ring.
 
-Compose exposes convenience variables `SHRINKFRAME_HTTP_PORT`, `SHRINKFRAME_ALLOWED_HOSTS`,
-`SHRINKFRAME_ORIGIN`, `SHRINKFRAME_RESERVE_BYTES`, `SHRINKFRAME_MAX_INPUT_BYTES`,
+Compose exposes the required `SHRINKFRAME_PASSWORD` and convenience variables `SHRINKFRAME_HTTP_PORT`,
+`SHRINKFRAME_ALLOWED_HOSTS`, `SHRINKFRAME_ORIGIN`, `SHRINKFRAME_RESERVE_BYTES`, `SHRINKFRAME_MAX_INPUT_BYTES`,
 `SHRINKFRAME_COMPRESSION_CONCURRENCY`, and `SHRINKFRAME_ACQUISITION_CONCURRENCY`. The checked-in values are
 secret-free. Copy `.env.example` to the ignored `.env` file and adjust the public hostname or IP before
 startup. Set host/origin values to the browser-visible address; origins include scheme and port. Never put
 Immich API keys in `.env`.
+
+## Build version
+
+The Dockerfile accepts `SHRINKFRAME_VERSION` (default `1.0.0`) and passes it to `dotnet publish` as the
+assembly informational version, with source-revision suffixes disabled. The Blazor layout, navigation, and
+Settings/About page read that assembly metadata. The tag publication workflow passes `GITHUB_REF_NAME` as the
+same build argument and OCI version label, so the displayed value matches the delivered image tag.
+
+For a local image build, use:
+
+```bash
+docker build --build-arg SHRINKFRAME_VERSION=v1.3.0 --tag shrinkframe:local .
+```
 
 ## Health
 
@@ -81,6 +97,10 @@ Immich API keys in `.env`.
 - `/health/details`: the same readiness decision with component details and disk byte counts.
 - Low disk is degraded readiness/detail, not necessarily liveness failure.
 - Immich connection outages do not make ShrinkFrame itself unhealthy.
+
+Health endpoints are intentionally anonymous for container orchestration. They do not expose Immich API keys or
+application data; application pages other than sign-in/error, Blazor negotiation, and `/api` endpoints require
+authentication.
 
 `AllowedHosts` must list the deployment hostnames/IP addresses. `BrowserUploads:AllowedOrigins` must list
 their complete HTTP(S) origins, including non-default ports. The checked-in defaults accept loopback only.
@@ -141,8 +161,14 @@ GitHub Actions on pull request, branch push, and tag push:
 5. validate Compose configuration;
 6. never require Immich secrets.
 
+The Dockerfile pins both Microsoft Container Registry base images by multi-architecture digest. GitHub Actions
+uses the same references without any additional registry login; the `linux/amd64` manifest is available for the
+`ubuntu-24.04` runner.
+
 After the verification job succeeds for a tag push, a separate least-privilege job builds the same Dockerfile
-and publishes `ghcr.io/<owner>/<repository>:<git-tag>`. The GHCR path is lowercased and `/` in the Git tag is
+and publishes `ghcr.io/<owner>/<repository>:<git-tag>`. The publication build passes the Git tag as
+`SHRINKFRAME_VERSION`, matching both the OCI version label and the version rendered by the application. The GHCR
+path is lowercased and `/` in the Git tag is
 normalized with other unsupported characters to `-`. Publication authenticates with the automatic,
 repository-scoped `GITHUB_TOKEN`; only that job receives `packages: write`. The image includes OCI source,
 revision, and version labels. No mutable `latest` tag is produced implicitly.

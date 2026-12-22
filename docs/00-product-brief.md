@@ -9,7 +9,7 @@ ShrinkFrame is a self-hosted web application that makes large personal videos sm
 - One technically capable user on a trusted LAN or Tailscale network.
 - Linux host with Docker Engine.
 - Initial sizing: 4 CPU cores, 8 GB RAM, approximately 70 GB available storage.
-- No public Internet exposure and no application-level authentication in version 1.0.
+- No public Internet exposure. Version 1.0 uses one operator password, without user accounts or roles.
 
 ## Version 1.0 capabilities
 

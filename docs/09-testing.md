@@ -33,6 +33,16 @@ docker compose config
 docker compose build
 ```
 
+## Authentication and version checks
+
+- Start with a test `SHRINKFRAME_PASSWORD`; verify that an anonymous application page redirects to
+  `/account/login`, an anonymous `/api` request returns 401, and `/health/ready` remains available.
+- Submit an incorrect password and confirm the generic error; submit the correct password and confirm the
+  HttpOnly/SameSite=Strict cookie, authenticated pages, and authenticated Blazor negotiation.
+- Confirm that a missing or whitespace-only password prevents startup and that no password appears in logs.
+- Publish with a known `SHRINKFRAME_VERSION` build argument and confirm the same value appears in the layout,
+  navigation, and Settings/About views.
+
 ## Manual acceptance media
 
 Maintain a documented, user-supplied test corpus outside Git:

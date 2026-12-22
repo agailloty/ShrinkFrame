@@ -1,5 +1,129 @@
 # Implementation log
 
+## 2026-12-22 - Pin Microsoft base images for reproducible CI
+
+Prompt: direct user request; no numbered prompt was assigned.
+
+Summary:
+
+- Kept the requested Microsoft Container Registry references `mcr.microsoft.com/dotnet/sdk:11.0` and
+  `mcr.microsoft.com/dotnet/aspnet:11.0`, and pinned both by their multi-architecture index digests.
+- The SDK digest resolves to SDK `11.0.101`; the runtime digest resolves to ASP.NET Core `11.0.1` on Ubuntu 26.04.
+- Documented that GitHub Actions uses the same public MCR references without a third-party registry or credentials.
+
+Decision deviations:
+
+- Retained the `11.0` tags requested by the user while making them immutable with digest pins; no tag floating remains
+  in the Dockerfile.
+
+Verification performed:
+
+- `docker buildx imagetools inspect mcr.microsoft.com/dotnet/sdk:11.0` and the equivalent ASP.NET command -
+  succeeded; both index manifests include `linux/amd64`, `linux/arm64`, and `linux/arm/v7`.
+- `docker build --no-cache --pull=false --build-arg SHRINKFRAME_VERSION=v9.8.7` - succeeded with the pinned references.
+- `docker build --platform linux/amd64 --pull=false --build-arg SHRINKFRAME_VERSION=v9.8.7` - succeeded, including
+  locked restore, publish, FFmpeg/ffprobe, libx264/libx265, ImageMagick, and WebP checks for the GitHub Actions
+  architecture.
+- No image was pushed to a registry.
+
+## 2026-12-22 - Fix FFmpeg metadata mapping and .NET 11 container build
+
+Prompt: direct user request; no numbered prompt was assigned.
+
+Summary:
+
+- Corrected FFmpeg per-stream metadata mapping from the invalid `0:<index>` form to `0:s:<index>` for both video
+  and audio. The previous form caused `Invalid metadata type 0` and made compression exit before cancellation.
+- Updated the argument-builder regression assertions and verified real video+audio encoding with the corrected
+  arguments on the host and inside the container.
+- Changed both container stages to public MCR images: `mcr.microsoft.com/dotnet/sdk:11.0` and
+  `mcr.microsoft.com/dotnet/aspnet:11.0`. The runtime is Ubuntu 26.04 (resolute), with the existing `app`
+  UID/GID `1654` preserved.
+- Pinned the available Ubuntu packages `ffmpeg=7:8.0.1-3ubuntu2` and `imagemagick-7.q16=8:7.1.2.18+dfsg1-1`;
+  retained build-time checks for ffprobe, libx264, libx265, ImageMagick, and WebP.
+- Updated deployment and media documentation. No DHI runtime or DHI credentials remain required.
+
+Decision deviations:
+
+- Aligned the documented runtime with the existing `net11.0` target and the user-requested MCR .NET 11 SDK.
+- Kept the MCR runtime rather than a DHI `dev` variant because the public MCR ASP.NET Core `11.0` image provides
+  the required `apt`, bash, media packages, and `app` user.
+
+Package and framework verification (accessed 2026-12-22):
+
+- Ubuntu package candidates were inspected with `apt-cache policy` in the MCR runtime: FFmpeg
+  `7:8.0.1-3ubuntu2` and ImageMagick `8:7.1.2.18+dfsg1-1`.
+- <https://github.com/dotnet/dotnet-docker>
+- <https://packages.ubuntu.com/resolute/ffmpeg>
+- <https://packages.ubuntu.com/resolute/imagemagick>
+
+Verification performed:
+
+- `dotnet test ShrinkFrame.sln --configuration Release --no-restore` - passed all 233 tests (180 Domain and 53
+  Infrastructure), including the FFmpeg cancellation regression.
+- Host FFmpeg 9.1 and container FFmpeg 8.0.1 video+audio metadata-mapping smoke tests - succeeded.
+- `docker build --pull=false --build-arg SHRINKFRAME_VERSION=v9.8.7 --tag shrinkframe:ffmpeg-fix-smoke .` -
+  succeeded, including locked restore, publish, FFmpeg/ffprobe, both encoders, ImageMagick, and WebP checks.
+- Image contract checks - UID/GID `1654:1654`, FFmpeg/ffprobe `8.0.1-3ubuntu2`, libx264/libx265, ImageMagick
+  `7.1.2-18`, and WebP all passed.
+- Container startup smoke test with a temporary named volume - readiness returned 200, password login succeeded,
+  anonymous API returned 401, and the UI displayed `Version v9.8.7`. The temporary container and volume were removed.
+- No image was pushed to a registry.
+
+## 2026-12-22 - Direct user request: password authentication and build version
+
+Prompt: direct user request; no numbered prompt was assigned.
+
+Summary:
+
+- Added single-password cookie authentication with a Razor Pages sign-in form, antiforgery validation, constant-time
+  password comparison, safe local return URLs, and a 12-hour sliding HttpOnly/SameSite=Strict session cookie.
+- Compose now passes the required `SHRINKFRAME_PASSWORD` value from the ignored `.env` file to
+  `PasswordAuthentication:Password`; startup fails closed when it is missing or whitespace-only. No password is
+  rendered in browser code, logs, health responses, or API responses.
+- Added global fallback authorization for application pages, APIs, and Blazor negotiation. Sign-in/error pages,
+  static assets, and health endpoints remain anonymous for login and container orchestration.
+- Added the `SHRINKFRAME_VERSION` Docker build argument and embedded it as the assembly informational version.
+  The layout, navigation, and Settings/About page now read that value; tag publication passes `GITHUB_REF_NAME`.
+- Updated the product, security, deployment, testing, and contributor documentation for the new behavior.
+
+Decision deviations:
+
+- The earlier no-authentication decision is superseded at the user's explicit request. Authentication remains a
+  single password without accounts, roles, or permissions.
+- The existing .NET 11 SDK/runtime pins were not changed. The Docker build remains blocked by unavailable base
+  image tags, independently of these changes.
+
+Framework guidance consulted (accessed 2026-12-22):
+
+- Blazor authentication and global fallback authorization:
+  <https://learn.microsoft.com/aspnet/core/blazor/security/?view=aspnetcore-11.0>
+- Server-side Blazor authorization patterns:
+  <https://learn.microsoft.com/aspnet/core/blazor/security/additional-scenarios?view=aspnetcore-11.0>
+- Cookie authentication without ASP.NET Core Identity:
+  <https://learn.microsoft.com/aspnet/core/security/authentication/cookie?view=aspnetcore-11.0>
+
+Verification performed:
+
+- `dotnet restore ShrinkFrame.sln --locked-mode` - succeeded.
+- `dotnet build ShrinkFrame.sln --configuration Release --no-restore` - succeeded with zero warnings and errors.
+- `dotnet test ShrinkFrame.sln --configuration Release --no-build --no-restore` - 232 passed, 1 failed, 0 skipped.
+  The unchanged `Compressor_cancellation_awaits_exit_and_removes_partial_output` test expected
+  `OperationCanceledException` but the fixture completed before the 50 ms cancellation with the installed FFmpeg
+  9.1; it also failed in isolation. The remaining 232 tests passed when that test was excluded.
+- `dotnet publish src/ShrinkFrame.Web/ShrinkFrame.Web.csproj --configuration Release --no-restore
+  /p:InformationalVersion=v9.8.7 /p:IncludeSourceRevisionInInformationalVersion=false` - succeeded.
+- Production HTTP smoke test - incorrect password returned the generic error; correct password returned 302 to `/`
+  with an HttpOnly/SameSite=Strict cookie; an external return URL was reduced to `/`; authenticated `/` returned
+  200 and displayed `Version v9.8.7`; anonymous `/api` returned 401; anonymous Blazor negotiation was rejected
+  with 400 antiforgery validation and authenticated negotiation returned 200; health and static assets returned
+  200.
+- Missing-password startup - failed with `OptionsValidationException` and exit code 134 as intended.
+- `docker compose --env-file .env.example config --quiet` and `git diff --check` - succeeded.
+- `docker build --build-arg SHRINKFRAME_VERSION=v9.8.7` - blocked before compilation because
+  `mcr.microsoft.com/dotnet/sdk:11.0.101-noble` and `mcr.microsoft.com/dotnet/aspnet:11.0-noble` were not found.
+  No image was published. `actionlint` was not installed and was skipped.
+
 ## 2026-08-11 - Publish tagged containers to GHCR
 
 Summary:

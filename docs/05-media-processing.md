@@ -100,8 +100,8 @@ Image presets are stable IDs: `image-optimized` (keep format, quality 85), `imag
 
 ### Tooling
 
-Bundle the pinned Ubuntu Noble `imagemagick` package in the Docker image and expose its entry point
-under the name `magick` (`convert` on ImageMagick 6). At startup, probe `magick -version` and
+Bundle the pinned Ubuntu 26.04 (resolute) `imagemagick-7.q16` package in the Docker image and expose its entry point
+under the name `magick`. At startup, probe `magick -version` and
 `identify -version` alongside FFmpeg and expose all three through health/details. All ImageMagick
 invocations use `ProcessStartInfo.ArgumentList`; no shell.
 
@@ -134,8 +134,10 @@ embedded profile is retained (each loss is a warning). A valid output not smalle
 ## Video metadata preservation
 
 FFmpeg mapping is deliberate and complete: global metadata (`-map_metadata 0`), chapters
-(`-map_chapters 0`), and per-stream metadata of the selected video and audio streams
-(`-map_metadata:s:v:0 0:<videoIndex>`, `-map_metadata:s:a:0 0:<audioIndex>`). Validation compares the
+(`-map_chapters 0`), and per-stream metadata of the selected video and audio streams. The input metadata
+specifier must include the stream kind: `-map_metadata:s:v:0 0:s:<videoIndex>` and
+`-map_metadata:s:a:0 0:s:<audioIndex>`. Using `0:<index>` is rejected by FFmpeg with `Invalid metadata type 0`.
+Validation compares the
 input and output container tag sets and records a warning for any tag that is lost or changed,
 excluding tags FFmpeg legitimately rewrites when remuxing (`major_brand`, `minor_version`,
 `compatible_brands`, `encoder`, `lavf_version`). Capture-date and effective-rotation loss remain
