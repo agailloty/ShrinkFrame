@@ -29,7 +29,7 @@
             <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
                 <button class="btn btn-sm btn-outline-primary" @onclick="SelectPageAsync">Select current page</button>
                 <button class="btn btn-sm btn-outline-secondary" disabled="@(selection.Count == 0)" @onclick="ClearAsync">Clear selection</button>
-                <span>@selection.Count selected across pages</span><span class="text-muted">Page @(page.Page) of @TotalPages(page) · @(page.Total) total results</span>
+                <span>@selection.Count selected across pages</span><span class="text-muted">@PageStatus(page)</span>
             </div>
             <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-4 g-3">
                 @foreach (var video in page.Items)
@@ -46,7 +46,7 @@
             </div>
             <nav class="d-flex justify-content-between mt-3" aria-label="Immich video pages">
                 <button class="btn btn-outline-secondary" disabled="@(page.Page == 1)" @onclick="PreviousAsync">Previous</button>
-                <button class="btn btn-outline-secondary" disabled="@(page.NextPage is null)" @onclick="NextAsync">Next</button>
+                <button class="btn btn-outline-secondary" disabled="@(page.NextPage is null && page.NextCursor is null)" @onclick="NextAsync">Next</button>
             </nav>
         }
     }
@@ -82,6 +82,7 @@
     private ImmichVideoDetail? detail;
     private HashSet<string> selection = new(StringComparer.Ordinal);
     private readonly Dictionary<string, BatchSelection> known = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, string?> pageCursors = new();
     private string connectionId = "", albumId = "", sort = nameof(ImmichVideoSort.TakenNewest);
     private DateTime? takenAfter, takenBefore;
     private string? errorCode, error;
@@ -89,18 +90,33 @@
     protected override async Task OnInitializedAsync() => connections = (await Connections.ListAsync()).Where(x => x.Enabled && x.Compatibility == CompatibilityResult.Compatible && x.Capabilities.CanUseAsSource).ToArray();
     private async Task ConnectionChangedAsync(ChangeEventArgs e)
     {
-        connectionId = e.Value?.ToString() ?? ""; page = null; detail = null; albums = []; selection.Clear(); known.Clear(); ClearError();
+        connectionId = e.Value?.ToString() ?? ""; page = null; detail = null; albums = []; selection.Clear(); known.Clear(); pageCursors.Clear(); ClearError();
         selectedConnection = connections.FirstOrDefault(x => x.Id.Value.ToString() == connectionId);
         await ConnectionChanged.InvokeAsync(selectedConnection?.Id);
         if (selectedConnection is null) return;
         await RunAsync(async () => { albums = await Browser.ListAlbumsAsync(selectedConnection.Id); selection = (await Browser.GetSelectionAsync(selectedConnection.Id)).ToHashSet(StringComparer.Ordinal); await SearchAsync(1); });
     }
-    private Task ApplyFiltersAsync() => RunAsync(() => SearchAsync(1));
-    private Task PreviousAsync() => RunAsync(() => SearchAsync(page!.Page - 1));
-    private Task NextAsync() => RunAsync(() => SearchAsync(page!.NextPage!.Value));
-    private async Task SearchAsync(int number)
+    private Task ApplyFiltersAsync()
     {
-        page = await Browser.SearchAsync(new(selectedConnection!.Id, number, ToOffset(takenAfter), ToOffset(takenBefore, endOfDay: true), string.IsNullOrEmpty(albumId) ? null : albumId, Enum.Parse<ImmichVideoSort>(sort)));
+        pageCursors.Clear();
+        return RunAsync(() => SearchAsync(1));
+    }
+    private Task PreviousAsync()
+    {
+        var previousPage = page!.Page - 1;
+        pageCursors.TryGetValue(previousPage, out var cursor);
+        return RunAsync(() => SearchAsync(previousPage, cursor));
+    }
+    private Task NextAsync()
+    {
+        var current = page!;
+        return RunAsync(() => SearchAsync(current.Page + 1, current.NextCursor));
+    }
+    private async Task SearchAsync(int number, string? cursor = null)
+    {
+        page = await Browser.SearchAsync(new(selectedConnection!.Id, number, ToOffset(takenAfter), ToOffset(takenBefore, endOfDay: true), string.IsNullOrEmpty(albumId) ? null : albumId, Enum.Parse<ImmichVideoSort>(sort), Cursor: cursor));
+        pageCursors[number] = cursor;
+        if (page.NextCursor is not null) pageCursors[number + 1] = page.NextCursor;
         foreach (var item in page.Items) known[item.AssetId] = new(item.AssetId, item.FileName, item.SizeBytes);
     }
     private async Task ToggleAsync(string id, bool value) { await RunAsync(async () => { await Browser.SetSelectedAsync(selectedConnection!.Id, [id], value); if (value) selection.Add(id); else selection.Remove(id); await NotifySelectionAsync(); }); }
@@ -125,14 +141,15 @@
         : value < 1024L * 1024 ? $"{value / 1024d:N1} KB"
         : value < 1024L * 1024 * 1024 ? $"{value / 1024d / 1024d:N1} MB"
         : $"{value / 1024d / 1024d / 1024d:N1} GB";
-    private static int TotalPages(ImmichVideoPage value) => Math.Max(1, (int)Math.Ceiling(value.Total / (double)value.PageSize));
+    private static string PageStatus(ImmichVideoPage value) => value.Total is int total
+        ? $"Page {value.Page} of {Math.Max(1, (int)Math.Ceiling(total / (double)value.PageSize))} · {total} total results"
+        : $"Page {value.Page} · total results unavailable";
     private static DateTimeOffset? ToOffset(DateTime? value, bool endOfDay = false) => value is null ? null : new DateTimeOffset(endOfDay ? value.Value.Date.AddDays(1).AddTicks(-1) : value.Value.Date);
     private async Task RunAsync(Func<Task> action)
     {
         await ClearErrorAsync();
         try { await action(); }
         catch (ImmichConnectionException ex) { await SetErrorAsync(ex.Code, ex.Message); }
-        catch (KeyNotFoundException) { await SetErrorAsync("connection.deleted", "The connection was deleted. Choose another connection."); }
     }
     private async Task SetErrorAsync(string code, string message) { errorCode = code; error = message; await ErrorChanged.InvokeAsync(new(code, message)); }
     private async Task ClearErrorAsync() { errorCode = null; error = null; await ErrorChanged.InvokeAsync(null); }

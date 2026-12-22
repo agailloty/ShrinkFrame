@@ -15,6 +15,22 @@ Official documentation:
 - API overview: <https://api.immich.app/endpoints>
 - Authentication: <https://api.immich.app/authentication>
 
+## v4 search contract compatibility
+
+Verified against the live server on 2026-12-22: `GET /api/server/version` returned Immich **4.0.1** and
+`GET /api/server/ping` returned `pong`. The request and response mapping was also checked against the
+official `v4.0.1` source (`server/src/dtos/search.dto.ts`, `search.service.ts`, and `utils/database.ts`).
+
+For v4, ShrinkFrame sends a structured `filter` (`type.eq=VIDEO`, `trashedAt.eq=null`, optional `takenAt`
+and `albumIds.any`), `orderBy` on `fileCreatedAt`, `size`, `withExif`, and an opaque `cursor`. It does not
+combine those new fields with deprecated flat fields such as `type`, `order`, `page`, or `albumIds`.
+Pagination follows `nextCursor`; `nextPage` remains supported for older responses. The search response does
+not require `total`, so ShrinkFrame displays the total as unavailable rather than confusing it with the page
+`count`. The separate statistics endpoint requires the additional `asset.statistics` permission and is not a
+baseline requirement. A malformed required search field produces `connection.contract.invalid`;
+`connection.deleted` is reserved for a missing persisted connection. Authenticated search was not run during
+this contract check because no API key was used.
+
 Contract audit: 2026-08-10. The endpoint pages below reported the v3 contract and `Status: Stable` unless noted otherwise. Immich's online documentation tracks the current API rather than a permanently frozen 3.1 schema, so implementation must still probe a connected 3.1.x server and test against its generated OpenAPI contract.
 
 Prompt 07 implementation verification (2026-08-10) uses exactly `GET /api/server/ping`,

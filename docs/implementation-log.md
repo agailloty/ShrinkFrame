@@ -983,3 +983,12 @@ Verification performed:
 - Video pipeline now maps stream-level metadata explicitly (`-map_metadata:s:v:0`, `-map_metadata:s:a:0` from the selected input streams) in addition to global metadata and chapters, and validation warns when any input container tag is lost or changed (excluding tags FFmpeg legitimately rewrites).
 - Image presets: `image-optimized` (keep format, q85), `image-webp` (WebP q80), `image-jpeg` (JPEG q82), `image-web-small` (WebP q75, max 1080p). Image results download with the correct extension/content type and can be reprocessed or published to Immich with the image file name.
 - Verification: Release build clean; 233 tests passed (180 Domain, 53 Infrastructure) including magick argument building, verbose probe parsing, image/video validation policy, and metadata mapping tests.
+
+## 2026-12-22 - Fix Immich v4 search connection error
+
+- Verified the configured server directly: Immich 4.0.1, with valid public ping/version endpoints. Checked the request and response contracts against the official `v4.0.1` source.
+- Replaced the v4 flat/deprecated search parameters with the structured `filter` and `orderBy` contract, including video type, non-trashed assets, taken-period and album filters.
+- Implemented opaque `nextCursor` pagination through the application and Blazor components, with repeated-cursor protection and an explicit error when a later v4 page has no cursor. Preserved v3 `nextPage` behavior.
+- Fixed the false `connection.deleted` error caused by search responses omitting the deprecated `total` field. The total remains optional; malformed required fields produce `connection.contract.invalid`, and arbitrary `KeyNotFoundException` instances are no longer mapped to a deleted connection.
+- Added regression coverage for structured v4 requests, opaque cursors, missing totals, cursor requirements, and stable contract-error mapping.
+- Verification: `dotnet build ShrinkFrame.sln --configuration Release --no-restore` passed with zero warnings/errors; `dotnet test ShrinkFrame.sln --configuration Release --no-restore` passed 237 tests (180 Domain, 57 Infrastructure). Authenticated search was not run because no API key was used for this check.

@@ -7,13 +7,13 @@ public enum ImmichVideoSort { TakenNewest, TakenOldest, SizeLargest, SizeSmalles
 public sealed record ImmichVideoSearch(ConnectionId ConnectionId, int Page = 1,
     DateTimeOffset? TakenAfter = null, DateTimeOffset? TakenBefore = null,
     string? AlbumId = null, ImmichVideoSort Sort = ImmichVideoSort.TakenNewest,
-    long? PageMinimumBytes = null, long? PageMaximumBytes = null);
+    long? PageMinimumBytes = null, long? PageMaximumBytes = null, string? Cursor = null);
 
 public sealed record ImmichVideoSummary(string AssetId, string FileName, string? MimeType,
     DateTimeOffset TakenAt, TimeSpan? Duration, int? Width, int? Height, long? SizeBytes);
 
 public sealed record ImmichVideoPage(IReadOnlyList<ImmichVideoSummary> Items, int Page,
-    int PageSize, int Total, int? NextPage, bool PageSizeRefinementApplied);
+    int PageSize, int? Total, int? NextPage, bool PageSizeRefinementApplied, string? NextCursor = null);
 
 public sealed record ImmichAlbum(string Id, string Name, int AssetCount);
 

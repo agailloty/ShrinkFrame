@@ -24,24 +24,39 @@ public sealed class ImmichVideoBrowser(IImmichConnectionRepository connections,
         {
             if (search.Sort is ImmichVideoSort.SizeLargest or ImmichVideoSort.SizeSmallest)
             {
-                // Size sorting requires walking all pages. For v4, we use cursor-based pagination.
+                // Size sorting requires walking all pages before sorting locally.
                 var all = new List<ImmichVideoSummary>();
                 int? nextPage = 1;
                 string? nextCursor = null;
-                do
+                var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+                while (true)
                 {
                     var requestPage = nextPage ?? 1;
                     var innerSortOrder = search.Sort == ImmichVideoSort.TakenOldest ? "asc" : "desc";
                     var apiRequest = new ImmichSearchRequest(requestPage, PageSize,
                         search.TakenAfter?.ToString("O"), search.TakenBefore?.ToString("O"),
-                        search.AlbumId, innerSortOrder);
+                        search.AlbumId, innerSortOrder, nextCursor);
                     var result = await adapter.SearchMetadataAsync(apiRequest, apiKey, cancellationToken);
                     all.AddRange(result.Items.Select(MapSummary));
-                    nextPage = result.NextPage;
-                    nextCursor = result.NextCursor;
-                    if (nextPage is not null && nextPage <= requestPage && nextCursor is null)
-                        throw new ImmichConnectionException("connection.version_mismatch", "Immich returned an invalid next page value. Retest the connection.");
-                } while (nextPage is not null || nextCursor is not null);
+                    if (result.NextCursor is not null)
+                    {
+                        if (!seenCursors.Add(result.NextCursor))
+                            throw new ImmichConnectionException("connection.version_mismatch", "Immich returned a repeated pagination cursor. Retest the connection.");
+                        nextCursor = result.NextCursor;
+                        nextPage = null;
+                        continue;
+                    }
+
+                    nextCursor = null;
+                    if (result.NextPage is int followingPage)
+                    {
+                        if (followingPage <= requestPage)
+                            throw new ImmichConnectionException("connection.version_mismatch", "Immich returned an invalid next page value. Retest the connection.");
+                        nextPage = followingPage;
+                        continue;
+                    }
+                    break;
+                }
 
                 var sorted = SortBySize(all, search.Sort == ImmichVideoSort.SizeLargest);
                 var items = sorted.Skip((search.Page - 1) * PageSize).Take(PageSize).ToArray();
@@ -52,7 +67,7 @@ public sealed class ImmichVideoBrowser(IImmichConnectionRepository connections,
             var sortOrder = search.Sort == ImmichVideoSort.TakenOldest ? "asc" : "desc";
             var apiRequestSingle = new ImmichSearchRequest(search.Page, PageSize,
                 search.TakenAfter?.ToString("O"), search.TakenBefore?.ToString("O"),
-                search.AlbumId, sortOrder);
+                search.AlbumId, sortOrder, search.Cursor);
             var resultSingle = await adapter.SearchMetadataAsync(apiRequestSingle, apiKey, cancellationToken);
             var mapped = resultSingle.Items.Select(MapSummary).ToArray();
             var refined = search.PageMinimumBytes is not null || search.PageMaximumBytes is not null;
@@ -60,7 +75,7 @@ public sealed class ImmichVideoBrowser(IImmichConnectionRepository connections,
                 mapped = mapped.Where(x => x.SizeBytes is not null
                     && (search.PageMinimumBytes is null || x.SizeBytes >= search.PageMinimumBytes)
                     && (search.PageMaximumBytes is null || x.SizeBytes <= search.PageMaximumBytes)).ToArray();
-            return new ImmichVideoPage(mapped, search.Page, PageSize, resultSingle.Total, resultSingle.NextPage, refined);
+            return new ImmichVideoPage(mapped, search.Page, PageSize, resultSingle.Total, resultSingle.NextPage, refined, resultSingle.NextCursor);
         }, cancellationToken);
     }
 

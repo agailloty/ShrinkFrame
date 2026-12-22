@@ -74,46 +74,71 @@ public sealed class ImmichV4ApiAdapter : IImmichApiAdapter
 
     public async Task<ImmichSearchResult> SearchMetadataAsync(ImmichSearchRequest request, string apiKey, CancellationToken cancellationToken)
     {
-        // v4 uses cursor-based pagination. The request.Page is used to derive a cursor
-        // only for the first page; subsequent pages use the nextCursor from the response.
-        // For simplicity, we use the page number as a cursor offset for v4.
-        // In a production implementation, we'd maintain cursor state across requests.
+        var body = BuildSearchBody(request);
+        using var document = await PostJsonAsync("api/search/metadata", body, apiKey, cancellationToken);
+        return ParseSearchResult(document.RootElement);
+    }
+
+    internal static Dictionary<string, object?> BuildSearchBody(ImmichSearchRequest request)
+    {
+        if (request.Page > 1 && request.Cursor is null)
+            throw new ImmichConnectionException("immich.search.cursor_required", "Immich v4 requires a cursor for pages after the first.");
+
+        var filter = new Dictionary<string, object?>
+        {
+            ["type"] = new Dictionary<string, object?> { ["eq"] = "VIDEO" },
+            ["trashedAt"] = new Dictionary<string, object?> { ["eq"] = null },
+        };
+        var takenAt = new Dictionary<string, object?>();
+        if (request.TakenAfter is not null) takenAt["gte"] = request.TakenAfter;
+        if (request.TakenBefore is not null) takenAt["lte"] = request.TakenBefore;
+        if (takenAt.Count > 0) filter["takenAt"] = takenAt;
+        if (!string.IsNullOrWhiteSpace(request.AlbumId))
+            filter["albumIds"] = new Dictionary<string, object?> { ["any"] = new[] { request.AlbumId } };
+
         var body = new Dictionary<string, object?>
         {
-            ["type"] = "VIDEO",
+            ["filter"] = filter,
+            ["orderBy"] = new Dictionary<string, object?>
+            {
+                ["field"] = "fileCreatedAt",
+                ["direction"] = request.SortOrder,
+            },
             ["withExif"] = true,
-            ["withDeleted"] = false,
             ["size"] = request.PageSize,
-            ["order"] = request.SortOrder,
         };
-        // v4: use cursor instead of page. For page N, we skip (N-1) * pageSize items.
-        // The cursor is an opaque string; we use a simple offset encoding for now.
-        if (request.Page > 1)
-        {
-            body["cursor"] = ((request.Page - 1) * request.PageSize).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        }
-        if (request.TakenAfter is not null) body["takenAfter"] = request.TakenAfter;
-        if (request.TakenBefore is not null) body["takenBefore"] = request.TakenBefore;
-        if (!string.IsNullOrWhiteSpace(request.AlbumId)) body["albumIds"] = new[] { request.AlbumId };
+        if (request.Cursor is not null) body["cursor"] = request.Cursor;
+        return body;
+    }
 
-        using var document = await PostJsonAsync("api/search/metadata", body, apiKey, cancellationToken);
-        var assets = document.RootElement.GetProperty("assets");
-        var items = assets.GetProperty("items").EnumerateArray()
-            .Where(IsVisibleVideo)
-            .Select(MapSummary)
-            .ToArray();
-        var total = assets.GetProperty("total").GetInt32();
-        // v4 returns nextCursor instead of nextPage
-        string? nextCursor = null;
-        if (assets.TryGetProperty("nextCursor", out var nc) && nc.ValueKind == JsonValueKind.String)
-            nextCursor = nc.GetString();
-        // Derive nextPage from cursor for compatibility with the existing API
-        int? nextPage = null;
-        if (nextCursor is not null && int.TryParse(nextCursor, out var cursorOffset))
+    internal static ImmichSearchResult ParseSearchResult(JsonElement root)
+    {
+        try
         {
-            nextPage = request.Page + 1;
+            var assets = root.GetProperty("assets");
+            var items = assets.GetProperty("items").EnumerateArray()
+                .Where(IsVisibleVideo)
+                .Select(MapSummary)
+                .ToArray();
+            // Immich v4 deprecates total and may omit it. Keep the total unknown rather
+            // than mistaking the page count for the number of matching assets.
+            var total = ReadOptionalInt32(assets, "total");
+            string? nextCursor = null;
+            if (assets.TryGetProperty("nextCursor", out var nc) && nc.ValueKind == JsonValueKind.String)
+                nextCursor = nc.GetString();
+            int? nextPage = ImmichVideoBrowser.ReadNullablePage(assets, "nextPage");
+            return new ImmichSearchResult(items, total, nextPage, nextCursor);
         }
-        return new ImmichSearchResult(items, total, nextPage, nextCursor);
+        catch (Exception exception) when (exception is KeyNotFoundException or InvalidOperationException or FormatException or JsonException)
+        {
+            throw new ImmichConnectionException("connection.contract.invalid", "Immich returned an unexpected search response.", exception);
+        }
+    }
+
+    private static int? ReadOptionalInt32(JsonElement x, string name)
+    {
+        if (!x.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null) return null;
+        return value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) ? number : null;
     }
 
     public async Task<IReadOnlyList<ImmichAlbumInfo>> ListAlbumsAsync(string apiKey, CancellationToken cancellationToken)

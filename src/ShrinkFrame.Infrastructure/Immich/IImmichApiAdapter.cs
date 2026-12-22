@@ -43,12 +43,13 @@ public sealed record ImmichSearchRequest(
     string? TakenAfter,
     string? TakenBefore,
     string? AlbumId,
-    string SortOrder // "asc" or "desc"
+    string SortOrder, // "asc" or "desc"
+    string? Cursor = null
 );
 
 public sealed record ImmichSearchResult(
     IReadOnlyList<ImmichAssetSummary> Items,
-    int Total,
+    int? Total,
     int? NextPage,      // v3: numeric page
     string? NextCursor  // v4: opaque cursor
 );
