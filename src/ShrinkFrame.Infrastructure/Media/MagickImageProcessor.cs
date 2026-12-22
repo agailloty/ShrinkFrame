@@ -10,42 +10,50 @@ public sealed class MagickImageProcessor(MediaToolOptions options, MagickArgumen
         var arguments = argumentBuilder.Build(request);
         EnsurePartialOutput(request.PartialOutputPath);
         DeletePartial(request.PartialOutputPath);
-        using var process = MediaProcess.Start(options.MagickPath, arguments);
-        var tail = new BoundedLineTail(options.DiagnosticTailLines);
-        var stdout = ReadDiagnosticsAsync(process.StandardOutput, tail);
-        var stderr = ReadDiagnosticsAsync(process.StandardError, tail);
-        var cancelled = false;
         try
         {
-            await process.WaitForExitAsync(cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            cancelled = true;
-            MediaProcess.KillTree(process);
-            await process.WaitForExitAsync(CancellationToken.None);
-        }
-        finally
-        {
-            await Task.WhenAll(stdout, stderr);
-        }
+            using var process = MediaProcess.Start(options.MagickPath, arguments);
+            var tail = new BoundedLineTail(options.DiagnosticTailLines);
+            var stdout = ReadDiagnosticsAsync(process.StandardOutput, tail);
+            var stderr = ReadDiagnosticsAsync(process.StandardError, tail);
+            var cancelled = false;
+            try
+            {
+                await process.WaitForExitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+                MediaProcess.KillTree(process);
+                await process.WaitForExitAsync(CancellationToken.None);
+            }
+            finally
+            {
+                await Task.WhenAll(stdout, stderr);
+            }
 
-        if (cancelled)
+            if (cancelled)
+            {
+                DeletePartial(request.PartialOutputPath);
+                throw new OperationCanceledException(cancellationToken);
+            }
+            if (process.ExitCode != 0)
+            {
+                DeletePartial(request.PartialOutputPath);
+                return new(process.ExitCode, false, false, tail.ToString());
+            }
+            if (!File.Exists(request.PartialOutputPath) || new FileInfo(request.PartialOutputPath).Length == 0)
+            {
+                DeletePartial(request.PartialOutputPath);
+                return new(process.ExitCode, false, false, "ImageMagick reported success but produced no output.");
+            }
+            return new(process.ExitCode, true, false, tail.ToString());
+        }
+        catch
         {
             DeletePartial(request.PartialOutputPath);
-            throw new OperationCanceledException(cancellationToken);
+            throw;
         }
-        if (process.ExitCode != 0)
-        {
-            DeletePartial(request.PartialOutputPath);
-            return new(process.ExitCode, false, false, tail.ToString());
-        }
-        if (!File.Exists(request.PartialOutputPath) || new FileInfo(request.PartialOutputPath).Length == 0)
-        {
-            DeletePartial(request.PartialOutputPath);
-            return new(process.ExitCode, false, false, "ImageMagick reported success but produced no output.");
-        }
-        return new(process.ExitCode, true, false, tail.ToString());
     }
 
     private static async Task ReadDiagnosticsAsync(StreamReader reader, BoundedLineTail tail)

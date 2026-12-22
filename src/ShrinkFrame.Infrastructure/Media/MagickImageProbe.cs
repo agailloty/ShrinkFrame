@@ -98,20 +98,28 @@ public sealed class MagickImageProbe(MediaToolOptions options) : IImageProbe
     private static double? Coordinate(Dictionary<string, string> properties, string valueKey, string refKey, double max)
     {
         if (!properties.TryGetValue(valueKey, out var text)) return null;
-        var parts = text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 0) return null;
-        double degrees = 0;
-        for (var i = 0; i < parts.Length && i < 3; i++)
+        try
         {
-            var component = parts[i];
-            var slash = component.IndexOf('/');
-            double numerator = double.Parse(slash > 0 ? component[..slash] : component, NumberStyles.Float, CultureInfo.InvariantCulture);
-            var denominator = slash > 0 && double.TryParse(component[(slash + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && d != 0 ? d : 1d;
-            degrees += numerator / denominator / Math.Pow(60, i);
+            var parts = text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0) return null;
+            double degrees = 0;
+            for (var i = 0; i < parts.Length && i < 3; i++)
+            {
+                var component = parts[i];
+                var slash = component.IndexOf('/');
+                if (!double.TryParse(slash > 0 ? component[..slash] : component, NumberStyles.Float, CultureInfo.InvariantCulture, out var numerator))
+                    return null;
+                var denominator = slash > 0 && double.TryParse(component[(slash + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && d != 0 ? d : 1d;
+                degrees += numerator / denominator / Math.Pow(60, i);
+            }
+            if (properties.TryGetValue(refKey, out var reference) &&
+                (reference.StartsWith('S') || reference.StartsWith('W'))) degrees = -degrees;
+            return Math.Abs(degrees) <= max ? degrees : null;
         }
-        if (properties.TryGetValue(refKey, out var reference) &&
-            (reference.StartsWith('S') || reference.StartsWith('W'))) degrees = -degrees;
-        return Math.Abs(degrees) <= max ? degrees : null;
+        catch
+        {
+            return null;
+        }
     }
 
     private static async Task ReadLinesAsync(StreamReader reader, BoundedLineTail tail)

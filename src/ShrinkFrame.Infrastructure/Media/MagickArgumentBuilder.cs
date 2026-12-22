@@ -30,9 +30,29 @@ public sealed class MagickArgumentBuilder(MediaToolOptions options)
         var outputFormat = request.Options.TargetFormat == ImageTargetFormat.Keep
             ? ImageOutputValidationPolicy.NormalizeFormat(request.InputFormat)
             : ImageOutputValidationPolicy.NormalizeFormat(request.Options.TargetFormat.ToString());
+        // Verify the output file extension matches the expected format.
+        var outputExtension = Path.GetExtension(request.PartialOutputPath).TrimStart('.').ToLowerInvariant();
+        var expectedExtension = MediaPolicies.ImageOutputExtension(
+            request.Options.TargetFormat == ImageTargetFormat.Keep
+                ? FormatToTargetFormat(outputFormat)
+                : request.Options.TargetFormat);
+        if (!string.IsNullOrEmpty(expectedExtension) && outputExtension != expectedExtension)
+            throw new ArgumentException(
+                $"Output file extension '{outputExtension}' does not match expected format '{outputFormat}' (expected extension '{expectedExtension}').",
+                nameof(request));
         if (outputFormat is "jpeg" or "webp" or "tiff")
             args.AddRange(["-quality", request.Options.Quality.ToString(CultureInfo.InvariantCulture)]);
         args.Add(request.PartialOutputPath);
         return args;
     }
+
+    private static ImageTargetFormat FormatToTargetFormat(string format) => format switch
+    {
+        "jpeg" => ImageTargetFormat.Jpeg,
+        "png" => ImageTargetFormat.Png,
+        "webp" => ImageTargetFormat.WebP,
+        "gif" => ImageTargetFormat.Gif,
+        "tiff" => ImageTargetFormat.Tiff,
+        _ => ImageTargetFormat.Keep,
+    };
 }
