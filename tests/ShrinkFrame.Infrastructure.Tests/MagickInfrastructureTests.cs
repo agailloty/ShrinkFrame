@@ -99,8 +99,8 @@ public sealed class MagickInfrastructureTests
         var args = builder.Build(request);
         AssertSequence(args, "-map_metadata", "0");
         AssertSequence(args, "-map_chapters", "0");
-        AssertSequence(args, "-map_metadata:s:v:0", "0:2");
-        AssertSequence(args, "-map_metadata:s:a:0", "0:4");
+        AssertSequence(args, "-map_metadata:s:v:0", "0:s:2");
+        AssertSequence(args, "-map_metadata:s:a:0", "0:s:4");
     }
 
     private static void AssertSequence(IReadOnlyList<string> arguments, string first, string second)
