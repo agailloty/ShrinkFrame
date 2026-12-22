@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM mcr.microsoft.com/dotnet/sdk:10.0.302-noble@sha256:72dd743782f2ae7e5476fd64f6a460045e3998dc862218b80e6944cba79a01b0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101-noble AS build
 WORKDIR /src
 
 COPY Directory.Build.props Directory.Packages.props global.json ShrinkFrame.sln ./
@@ -24,16 +24,18 @@ RUN dotnet publish src/ShrinkFrame.Web/ShrinkFrame.Web.csproj \
     --output /app/publish \
     /p:UseAppHost=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.10-noble@sha256:f1126d438ccc359f51cc6d4701a8deae513856cf10f5fe645d29ea6403dcac6b AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-noble AS runtime
 
 # Ubuntu Noble archive packages. The exact versions are intentionally fail-closed.
-# Noble ships ImageMagick 6, whose unified entry point is `convert`; expose it under the
-# ImageMagick 7 name `magick` so the application always invokes the magick CLI.
+# Noble ships ImageMagick 6 (convert/identify). We create a `magick` symlink to `convert`
+# for consistent CLI behavior across the application.
 ARG FFMPEG_VERSION=7:6.1.1-3ubuntu5
-ARG IMAGEMAGICK_VERSION=8:6.9.12.98+dfsg1-5.2build2
+ARG IMAGEMAGICK_VERSION=8:6.9.11.60+dfsg-1.3ubuntu0.22.04.5
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends "ffmpeg=${FFMPEG_VERSION}" "imagemagick=${IMAGEMAGICK_VERSION}" \
-    && ln -s /usr/bin/convert /usr/local/bin/magick \
+    && apt-get install --yes --no-install-recommends \
+        "ffmpeg=${FFMPEG_VERSION}" \
+        "imagemagick=${IMAGEMAGICK_VERSION}" \
+    && ln -sf /usr/bin/convert /usr/local/bin/magick \
     && ffmpeg -hide_banner -version \
     && ffprobe -hide_banner -version \
     && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q 'libx264' \
