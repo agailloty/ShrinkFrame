@@ -176,27 +176,17 @@ public sealed class DurableWorker(IServiceScopeFactory scopes, DurableWorkerOpti
             var result = await services.GetRequiredService<IMediaCompressor>().CompressAsync(request, reporter, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             if (!result.Succeeded) throw new InvalidOperationException($"FFmpeg failed: {result.DiagnosticTail}");
-            job.TransitionTo(JobState.Validating, time.GetUtcNow()); version = await services.GetRequiredService<ICompressionJobRepository>().UpdateAsync(job, version, shutdown);
             var outputProbe = await services.GetRequiredService<IMediaProbe>().ProbeAsync(request.PartialOutputPath, cancellation.Token);
             await SaveProbeSnapshotAsync(storage, job, ArtifactKind.OutputProbe, outputProbe.RawJson, cancellation.Token);
             var findings = OutputValidationPolicy.Validate(Snapshot(inputProbe, job.OriginalMetadata), Snapshot(outputProbe), job.EffectiveOptions);
-            if (findings.Any(x => x.IsBlocking))
-            {
-                job.RejectValidation(findings, time.GetUtcNow());
-                await services.GetRequiredService<ICompressionJobRepository>().UpdateAsync(job, version, shutdown);
-                await storage.DeleteKnownAsync([new(job.BatchId, job.Id, allocation.Partial)], shutdown);
-                await queue.AppendLogAsync(job.Id, new(time.GetUtcNow(), "Error", "validation.failed",
-                    string.Join(" ", findings.Where(x => x.IsBlocking).Select(x => $"{x.Code}: {x.Message}"))), shutdown);
-                return;
-            }
-            var outputBytes = new FileInfo(request.PartialOutputPath).Length;
-            await storage.FinalizeAsync(allocation.Partial, allocation.Final, cancellation.Token);
-            job.CompleteValidation(outputBytes, allocation.Final, findings, time.GetUtcNow()); await services.GetRequiredService<ICompressionJobRepository>().UpdateAsync(job, version, shutdown);
+            version = await FinalizeProcessedJobAsync(services, queue, job, version, storage, allocation,
+                request.PartialOutputPath, findings, shutdown, cancellation.Token);
+            if (version < 0) return; // Validation failed (blocking findings)
             var latest = progressHub.GetLatest(job.Id) ?? new(null, null, time.GetUtcNow());
             if (latest.Compression is { } completedProgress)
-                latest = latest with { Compression = completedProgress with { Percentage = 100m, OutputBytes = outputBytes }, UpdatedAt = time.GetUtcNow() };
+                latest = latest with { Compression = completedProgress with { Percentage = 100m, OutputBytes = new FileInfo(request.PartialOutputPath).Length }, UpdatedAt = time.GetUtcNow() };
             await PersistProgressAsync(job.Id, latest, shutdown);
-            await queue.AppendLogAsync(job.Id, new(time.GetUtcNow(), "Information", "compression.completed", $"Compression completed ({outputBytes} bytes, {job.State})."), shutdown);
+            await queue.AppendLogAsync(job.Id, new(time.GetUtcNow(), "Information", "compression.completed", $"Compression completed ({new FileInfo(request.PartialOutputPath).Length} bytes, {job.State})."), shutdown);
         }
         catch (OperationCanceledException) when (!shutdown.IsCancellationRequested) { await CancelClaimAsync(job, version, "compression.cancelled", shutdown); }
         catch (Exception exception) { await FailClaimAsync(job, version, "compression.failed", exception, shutdown); }
@@ -224,29 +214,41 @@ public sealed class DurableWorker(IServiceScopeFactory scopes, DurableWorkerOpti
         var result = await services.GetRequiredService<IImageProcessor>().ProcessAsync(request, cancellation);
         cancellation.ThrowIfCancellationRequested();
         if (!result.Succeeded) throw new InvalidOperationException($"ImageMagick failed: {result.DiagnosticTail}");
-        job.TransitionTo(JobState.Validating, time.GetUtcNow());
-        version = await services.GetRequiredService<ICompressionJobRepository>().UpdateAsync(job, version, shutdown);
         var outputProbe = await services.GetRequiredService<IImageProbe>().ProbeAsync(request.PartialOutputPath, cancellation);
         await SaveProbeSnapshotAsync(storage, job, ArtifactKind.OutputProbe, outputProbe.RawOutput, cancellation);
         var findings = ImageOutputValidationPolicy.Validate(ImageSnapshot(inputProbe), ImageSnapshot(outputProbe), job.ImageOptions);
+        version = await FinalizeProcessedJobAsync(services, queue, job, version, storage, allocation,
+            request.PartialOutputPath, findings, shutdown, cancellation);
+        if (version < 0) return version;
+        var outputBytes = new FileInfo(request.PartialOutputPath).Length;
+        var done = new JobProgressSnapshot(null,
+            new CompressionProgress(100m, TimeSpan.Zero, null, TimeSpan.Zero, null, null, null, outputBytes), time.GetUtcNow());
+        progressHub.Report(job.Id, done); await PersistProgressAsync(job.Id, done, shutdown);
+        await queue.AppendLogAsync(job.Id, new(time.GetUtcNow(), "Information", "compression.completed",
+            $"Image processing completed ({outputBytes} bytes, {job.State})."), shutdown);
+        return version;
+    }
+
+    private async Task<long> FinalizeProcessedJobAsync(IServiceProvider services, IWorkerStore queue, CompressionJob job,
+        long version, IWorkStorage storage, ArtifactAllocation allocation,
+        string partialOutputPath, IReadOnlyList<ValidationFinding> findings,
+        CancellationToken shutdown, CancellationToken cancellation)
+    {
+        job.TransitionTo(JobState.Validating, time.GetUtcNow());
+        version = await services.GetRequiredService<ICompressionJobRepository>().UpdateAsync(job, version, shutdown);
         if (findings.Any(x => x.IsBlocking))
         {
             job.RejectValidation(findings, time.GetUtcNow());
             await services.GetRequiredService<ICompressionJobRepository>().UpdateAsync(job, version, shutdown);
             await storage.DeleteKnownAsync([new(job.BatchId, job.Id, allocation.Partial)], shutdown);
             await queue.AppendLogAsync(job.Id, new(time.GetUtcNow(), "Error", "validation.failed",
-                string.Join(" ", findings.Where(x => x.IsBlocking).Select(x => $"{x.Code}: {x.Message}")) ), shutdown);
-            return version;
+                string.Join(" ", findings.Where(x => x.IsBlocking).Select(x => $"{x.Code}: {x.Message}"))), shutdown);
+            return -1; // Signal validation failure
         }
-        var outputBytes = new FileInfo(request.PartialOutputPath).Length;
+        var outputBytes = new FileInfo(partialOutputPath).Length;
         await storage.FinalizeAsync(allocation.Partial, allocation.Final, cancellation);
         job.CompleteValidation(outputBytes, allocation.Final, findings, time.GetUtcNow());
         await services.GetRequiredService<ICompressionJobRepository>().UpdateAsync(job, version, shutdown);
-        var done = new JobProgressSnapshot(null,
-            new CompressionProgress(100m, TimeSpan.Zero, null, TimeSpan.Zero, null, null, null, outputBytes), time.GetUtcNow());
-        progressHub.Report(job.Id, done); await PersistProgressAsync(job.Id, done, shutdown);
-        await queue.AppendLogAsync(job.Id, new(time.GetUtcNow(), "Information", "compression.completed",
-            $"Image processing completed ({outputBytes} bytes, {job.State})."), shutdown);
         return version;
     }
 
